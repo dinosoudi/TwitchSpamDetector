@@ -221,3 +221,69 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ------------------------------
+# Entornos y secretos locales
+# ------------------------------
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.crt
+
+# ------------------------------
+# Frontend: Node / React / Vite
+# ------------------------------
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.vite/
+frontend/coverage/
+frontend/.cache/
+frontend/.parcel-cache/
+frontend/.eslintcache
+frontend/.stylelintcache
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# Vite local configuration and caches
+*.local
+vite.config.*.timestamp-* 
+
+# ------------------------------
+# Docker y datos locales
+# ------------------------------
+.dockerignore
+postgres_data/
+data/postgres/
+data/redis/
+redis_data/
+dump.rdb
+
+# ------------------------------
+# IDEs y sistemas operativos
+# ------------------------------
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ------------------------------
+# Logs y pruebas generales
+# ------------------------------
+*.log
+logs/
+coverage/
+*.lcov

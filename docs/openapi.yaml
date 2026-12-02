@@ -1,0 +1,2798 @@
+openapi: 3.1.0
+info:
+  title: Twitch Spam Detector API
+  version: 1.0.0
+  description: Contrato V1 de planeación. Cookie de sesión opaca + CSRF; no JWT propio. Todos los UUID son internos.
+    Rutas x-dev-only no existen en producción. Consultar spec.md y requirements.md para reglas y restricciones.
+servers:
+- url: /api/v1
+  description: Mismo origen (proxy frontend)
+security:
+- SessionCookie: []
+tags:
+- name: Auth
+- name: Channels
+- name: Catalogs
+- name: Monitoring
+- name: Cases
+- name: Sanctions
+- name: History
+- name: Dev
+- name: System
+paths:
+  /auth/twitch/login:
+    get:
+      tags:
+      - Auth
+      operationId: loginTwitch
+      summary: Inicia OAuth de lectura; state de un uso vinculado a navegador
+      description: Inicia OAuth de lectura; state de un uso vinculado a navegador. Solo redirección a Twitch.
+      responses:
+        '302':
+          description: Redirección; no contiene tokens OAuth
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+              description: Cookie de sesión al completar OAuth, o cookie temporal de state.
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /auth/twitch/authorize-moderation:
+    post:
+      tags:
+      - Auth
+      operationId: authorizeModeration
+      summary: Inicia consentimiento incremental
+      description: Inicia consentimiento incremental. Devuelve URL de autorización para navegación del browser; no entrega
+        tokens. State vinculado a sesión/cuenta.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorization_url:
+                    type: string
+                    format: uri
+                required:
+                - authorization_url
+                additionalProperties: false
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+  /auth/twitch/callback:
+    get:
+      tags:
+      - Auth
+      operationId: twitchCallback
+      summary: Valida state y código; si éxito crea/rota cookie y redirige a selección o ajustes
+      description: Valida state y código; si éxito crea/rota cookie y redirige a selección o ajustes. Si Twitch deniega
+        o state falla redirige a login/ajustes con código sanitizado o devuelve 400. Nunca redirige a URL arbitraria.
+      responses:
+        '303':
+          description: Redirección; no contiene tokens OAuth
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+              description: Cookie de sesión al completar OAuth, o cookie temporal de state.
+        '400':
+          description: Solicitud inválida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      parameters:
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - name: code
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: error
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: error_description
+        in: query
+        required: false
+        schema:
+          type: string
+  /auth/me:
+    get:
+      tags:
+      - Auth
+      operationId: getCurrentAccount
+      summary: Devuelve identidad y CSRF de sesión; nunca access/refresh tokens.
+      description: Devuelve identidad y CSRF de sesión; nunca access/refresh tokens.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      summary: Detiene sesiones de monitoreo de la cuenta, invalida sesión y expira cookie.
+      description: Detiene sesiones de monitoreo de la cuenta, invalida sesión y expira cookie.
+      responses:
+        '204':
+          description: Sesión invalidada
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+  /channels/resolve:
+    post:
+      tags:
+      - Channels
+      operationId: resolveChannel
+      summary: Resuelve login/URL en Twitch y vincula configuración por cuenta de forma idempotente
+      description: Resuelve login/URL en Twitch y vincula configuración por cuenta de forma idempotente. No descarga
+        la URL ingresada.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelResolve'
+  /channels/{channel_id}/permissions:
+    get:
+      tags:
+      - Channels
+      operationId: getChannelPermissions
+      summary: Consulta scopes y propiedad/rol en Twitch; can_activate no garantiza que un futuro timeout sea aceptado.
+      description: Consulta scopes y propiedad/rol en Twitch; can_activate no garantiza que un futuro timeout sea aceptado.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Permissions'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+  /channels/{channel_id}/settings:
+    get:
+      tags:
+      - Channels
+      operationId: getChannelSettings
+      summary: Configuración privada de la cuenta para el canal vinculado.
+      description: Configuración privada de la cuenta para el canal vinculado.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+    patch:
+      tags:
+      - Channels
+      operationId: patchChannelSettings
+      summary: Actualiza solo atributos enviados
+      description: Actualiza solo atributos enviados. Normaliza y valida allowlist; contexto no implica excepción automática.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsPatch'
+  /catalogs/rules:
+    get:
+      tags:
+      - Catalogs
+      operationId: listRules
+      summary: Catálogo completo de cuatro reglas, solo lectura.
+      description: Catálogo completo de cuatro reglas, solo lectura.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Rule'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /monitoring-sessions:
+    post:
+      tags:
+      - Monitoring
+      operationId: startMonitoringSession
+      summary: Crea sesión
+      description: Crea sesión. OBSERVATION por defecto. Para ACTIVE inicial se exige consentimiento y confirmación usando
+        PATCH mode posterior; POST solo acepta OBSERVATION. SIMULATED solo dev/test.
+      responses:
+        '201':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/SessionCreate'
+              - properties:
+                  mode:
+                    const: OBSERVATION
+    get:
+      tags:
+      - Monitoring
+      operationId: listMonitoringSessions
+      summary: Sesiones propias, más recientes primero.
+      description: Sesiones propias, más recientes primero.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: channel_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/SessionStatus'
+  /monitoring-sessions/{session_id}:
+    get:
+      tags:
+      - Monitoring
+      operationId: getMonitoringSession
+      summary: Detalle de sesión propia.
+      description: Detalle de sesión propia.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/session_id'
+  /monitoring-sessions/{session_id}/stop:
+    post:
+      tags:
+      - Monitoring
+      operationId: stopMonitoringSession
+      summary: Stop idempotente; cierra entrada, cancela sanciones no despachadas, marca descartes y detiene sesión.
+      description: Stop idempotente; cierra entrada, cancela sanciones no despachadas, marca descartes y detiene sesión.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/session_id'
+      - $ref: '#/components/parameters/csrf'
+  /monitoring-sessions/{session_id}/mode:
+    patch:
+      tags:
+      - Monitoring
+      operationId: changeMonitoringMode
+      summary: Cambia modo en sesión RUNNING
+      description: Cambia modo en sesión RUNNING. ACTIVE exige confirm_active=true, fuente TWITCH, scopes/rol, conexión
+        y exclusividad de canal. Incrementa época solo si cambia. Nunca ejecuta casos previos.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/session_id'
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionModeUpdate'
+  /monitoring-sessions/{session_id}/statistics:
+    get:
+      tags:
+      - Monitoring
+      operationId: getSessionStatistics
+      summary: Métricas conciliables de sesión propia
+      description: Métricas conciliables de sesión propia. unique=received-duplicate; pending=unique-analyzed-errors-dropped.
+        ml_skipped es subconjunto de analyzed.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Statistics'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/session_id'
+  /monitoring-sessions/{session_id}/messages:
+    post:
+      tags:
+      - Dev
+      operationId: enqueueSimulatedMessage
+      summary: 'Solo dev/test: encola mensaje en sesión SIMULATED OBSERVATION'
+      description: 'Solo dev/test: encola mensaje en sesión SIMULATED OBSERVATION. QUEUED no implica procesamiento terminado;
+        DUPLICATE no encola. 429 si cola llena. Nunca contacta Twitch para sancionar.'
+      responses:
+        '202':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageAccepted'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/session_id'
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulatedMessage'
+      x-dev-only: true
+  /dev/session:
+    post:
+      tags:
+      - Dev
+      operationId: createDevSession
+      summary: Solo dev/test y loopback/red de pruebas, con secreto de entorno X-Dev-Key
+      description: Solo dev/test y loopback/red de pruebas, con secreto de entorno X-Dev-Key. Crea sesión web sintética
+        y canal fixture; el perfil configura el pipeline de pruebas. No permite tokens Twitch ni ACTIVE. Deshabilitado
+        en producción.
+      responses:
+        '201':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevSession'
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      parameters:
+      - name: X-Dev-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevSessionCreate'
+      x-dev-only: true
+  /moderation-cases:
+    get:
+      tags:
+      - Cases
+      operationId: listModerationCases
+      summary: Casos propios con filtros; regla coincide con cualquier infracción
+      description: Casos propios con filtros; regla coincide con cualquier infracción. Orden received_at DESC, id DESC.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CasePage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: channel_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+      - name: user_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: rule_id
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/RuleId'
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CaseStatus'
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: Inicio inclusivo UTC
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: Fin exclusivo UTC
+    post:
+      tags:
+      - Dev
+      operationId: createDevCase
+      summary: 'Solo dev/test: registra caso sintético confirmado para probar persistencia/API sin detector'
+      description: 'Solo dev/test: registra caso sintético confirmado para probar persistencia/API sin detector. Requiere
+        sesión SIMULATED; dedup y suma por catálogo; no se usa para benchmark del pipeline ni afecta métricas de ingestión.
+        Nunca sanción real.'
+      responses:
+        '201':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevCaseCreate'
+      x-dev-only: true
+  /moderation-cases/{case_id}:
+    get:
+      tags:
+      - Cases
+      operationId: getModerationCase
+      summary: Detalle con infracciones, scores, evidencia, duración y elegibilidad actual.
+      description: Detalle con infracciones, scores, evidencia, duración y elegibilidad actual.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/case_id'
+  /moderation-cases/{case_id}/violations/{violation_id}:
+    patch:
+      tags:
+      - Cases
+      operationId: reviewViolation
+      summary: Resuelve infracción pendiente una sola vez
+      description: Resuelve infracción pendiente una sola vez. Repetir misma decisión es idempotente; decisión distinta
+        posterior 409. Recalcula caso; simulación si corresponde. No aplica automáticamente timeout tras revisión manual.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/case_id'
+      - $ref: '#/components/parameters/violation_id'
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ViolationReview'
+  /sanctions:
+    post:
+      tags:
+      - Sanctions
+      operationId: requestSanction
+      summary: Solicita timeout real explícito de caso confirmado ACTIVE elegible (TWITCH, época actual, RUNNING, hasta
+        5 min, permisos, sin conflicto)
+      description: Solicita timeout real explícito de caso confirmado ACTIVE elegible (TWITCH, época actual, RUNNING,
+        hasta 5 min, permisos, sin conflicto). Duración calculada por backend. Repetir devuelve sanción existente sin
+        nueva llamada si ya fue solicitada; SIMULATED no se convierte. 409 si no elegible. Procesamiento asíncrono en
+        monolito.
+      responses:
+        '202':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sanction'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SanctionCreate'
+    get:
+      tags:
+      - Sanctions
+      operationId: listSanctions
+      summary: Sanciones propias, más recientes primero, simuladas y reales diferenciadas.
+      description: Sanciones propias, más recientes primero, simuladas y reales diferenciadas.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SanctionPage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: channel_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+      - name: user_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/SanctionStatus'
+      - name: execution_mode
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Mode'
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+  /sanctions/{sanction_id}:
+    get:
+      tags:
+      - Sanctions
+      operationId: getSanction
+      summary: Detalle; can_revoke es elegibilidad preliminar, comprobación externa se hace en revoke.
+      description: Detalle; can_revoke es elegibilidad preliminar, comprobación externa se hace en revoke.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sanction'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/sanction_id'
+  /sanctions/{sanction_id}/revoke:
+    post:
+      tags:
+      - Sanctions
+      operationId: revokeSanction
+      summary: Solo timeout propio APPLIED vigente, permiso real, sesión ACTIVE actual para canal y estado externo verificable
+        coincidente
+      description: Solo timeout propio APPLIED vigente, permiso real, sesión ACTIVE actual para canal y estado externo
+        verificable coincidente. Nunca revoca un baneo o sanción ajena conocida. Si no verificable 409; timeout de red
+        -> UNKNOWN, sin retry ciego. Repetir REVOKED devuelve estado sin llamada.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sanction'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Permisos insuficientes, CSRF inválido o acceso no autorizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflicto de estado o de unicidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Saturación o límite de peticiones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Error del proveedor externo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/sanction_id'
+      - $ref: '#/components/parameters/csrf'
+  /channels/{channel_id}/users:
+    get:
+      tags:
+      - History
+      operationId: searchChannelUsers
+      summary: Busca usuarios con casos propios por login exacto sin distinguir mayúsculas o ID externo
+      description: Busca usuarios con casos propios por login exacto sin distinguir mayúsculas o ID externo. Devuelve
+        una fila por ID y fuente, paginada.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSummaryPage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+          default: TWITCH
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+  /channels/{channel_id}/users/{user_id}/history:
+    get:
+      tags:
+      - History
+      operationId: getUserHistory
+      summary: Consulta historial propio del usuario en el canal y fuente seleccionados
+      description: Consulta historial propio del usuario en el canal y fuente seleccionados. Si no hay datos, resumen
+        404 o lista vacía.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/History'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+      - $ref: '#/components/parameters/user_id'
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+          default: TWITCH
+  /channels/{channel_id}/users/{user_id}/violations:
+    get:
+      tags:
+      - History
+      operationId: listUserViolations
+      summary: Consulta historial propio del usuario en el canal y fuente seleccionados
+      description: Consulta historial propio del usuario en el canal y fuente seleccionados. Si no hay datos, resumen
+        404 o lista vacía.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryViolationPage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+      - $ref: '#/components/parameters/user_id'
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+          default: TWITCH
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CaseStatus'
+      - name: rule_id
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/RuleId'
+  /channels/{channel_id}/users/{user_id}/sanctions:
+    get:
+      tags:
+      - History
+      operationId: listUserSanctions
+      summary: Consulta historial propio del usuario en el canal y fuente seleccionados
+      description: Consulta historial propio del usuario en el canal y fuente seleccionados. Si no hay datos, resumen
+        404 o lista vacía.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SanctionPage'
+        '401':
+          description: Sesión ausente, inválida o expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recurso no encontrado o no accesible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validación de entrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - $ref: '#/components/parameters/channel_id'
+      - $ref: '#/components/parameters/user_id'
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Source'
+          default: TWITCH
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/page_size'
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/SanctionStatus'
+      - name: execution_mode
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Mode'
+  /health:
+    get:
+      tags:
+      - System
+      operationId: healthCheck
+      summary: Readiness mínima, sin datos ni secretos; 503 si dependencias requeridas no disponibles.
+      description: Readiness mínima, sin datos ni secretos; 503 si dependencias requeridas no disponibles.
+      responses:
+        '200':
+          description: Respuesta correcta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - ok
+                required:
+                - status
+                additionalProperties: false
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: tsd_session
+      description: Cookie opaca HttpOnly, SameSite=Lax, Secure en HTTPS. Mutaciones requieren X-CSRF-Token.
+  parameters:
+    session_id:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    channel_id:
+      name: channel_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    case_id:
+      name: case_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    violation_id:
+      name: violation_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    sanction_id:
+      name: sanction_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    user_id:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    page_size:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 32
+      description: Token devuelto por GET /auth/me; no es token Twitch.
+  schemas:
+    Mode:
+      type: string
+      enum:
+      - OBSERVATION
+      - ACTIVE
+    Source:
+      type: string
+      enum:
+      - TWITCH
+      - SIMULATED
+    RuleId:
+      type: integer
+      enum:
+      - 1
+      - 2
+      - 3
+      - 4
+    CaseStatus:
+      type: string
+      enum:
+      - PENDING_REVIEW
+      - CONFIRMED
+      - DISMISSED
+    ReviewDecision:
+      type: string
+      enum:
+      - CONFIRMED
+      - DISMISSED
+    SanctionStatus:
+      type: string
+      enum:
+      - SIMULATED
+      - PENDING
+      - APPLIED
+      - FAILED
+      - UNKNOWN
+      - EXPIRED
+      - REVOKED
+      - CANCELLED
+    SessionStatus:
+      type: string
+      enum:
+      - RUNNING
+      - STOPPED
+      - FAILED
+    ConnectionStatus:
+      type: string
+      enum:
+      - CONNECTING
+      - CONNECTED
+      - RECONNECTING
+      - DISCONNECTED
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        details:
+          anyOf:
+          - type: object
+            additionalProperties: true
+          - type: 'null'
+      required:
+      - code
+      - message
+      - request_id
+      - details
+      additionalProperties: false
+    Account:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        login:
+          type: string
+          minLength: 1
+          maxLength: 100
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scopes:
+          type: array
+          items:
+            type: string
+        csrf_token:
+          type: string
+          minLength: 32
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - twitch_user_id
+      - login
+      - display_name
+      - scopes
+      - csrf_token
+      - expires_at
+      additionalProperties: false
+    Channel:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        twitch_channel_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        login:
+          type: string
+          minLength: 1
+          maxLength: 100
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      required:
+      - id
+      - twitch_channel_id
+      - login
+      - display_name
+      additionalProperties: false
+    ChannelResolve:
+      type: object
+      properties:
+        channel:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Login o URL https://www.twitch.tv/{login}; solo se extrae login, no se hace fetch de la URL.
+      required:
+      - channel
+      additionalProperties: false
+    Permissions:
+      type: object
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        can_read_chat:
+          type: boolean
+        is_broadcaster:
+          type: boolean
+        is_moderator:
+          type: boolean
+        has_moderation_scope:
+          type: boolean
+        can_activate:
+          type: boolean
+        missing_scopes:
+          type: array
+          items:
+            type: string
+        checked_at:
+          type: string
+          format: date-time
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - channel_id
+      - can_read_chat
+      - is_broadcaster
+      - is_moderator
+      - has_moderation_scope
+      - can_activate
+      - missing_scopes
+      - checked_at
+      - reason
+      additionalProperties: false
+    Rule:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/RuleId'
+        code:
+          type: string
+          enum:
+          - UNAUTHORIZED_LINK
+          - TOXICITY
+          - SELF_PROMOTION
+          - MESSAGE_REPETITION
+        name:
+          type: string
+        description:
+          type: string
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 1209600
+        enabled:
+          type: boolean
+      required:
+      - id
+      - code
+      - name
+      - description
+      - timeout_seconds
+      - enabled
+      additionalProperties: false
+    SessionCreate:
+      type: object
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/Source'
+          default: TWITCH
+        mode:
+          $ref: '#/components/schemas/Mode'
+          default: OBSERVATION
+      required:
+      - channel_id
+      additionalProperties: false
+    SessionModeUpdate:
+      type: object
+      properties:
+        mode:
+          $ref: '#/components/schemas/Mode'
+        confirm_active:
+          type: boolean
+      required:
+      - mode
+      additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            mode:
+              const: ACTIVE
+        then:
+          required:
+          - confirm_active
+          properties:
+            confirm_active:
+              const: true
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/Source'
+        mode:
+          $ref: '#/components/schemas/Mode'
+        mode_epoch:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        connection_status:
+          $ref: '#/components/schemas/ConnectionStatus'
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        stop_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - id
+      - channel_id
+      - source
+      - mode
+      - mode_epoch
+      - status
+      - connection_status
+      - started_at
+      - ended_at
+      - stop_reason
+      additionalProperties: false
+    RuleCount:
+      type: object
+      properties:
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        detected:
+          type: integer
+          minimum: 0
+        confirmed:
+          type: integer
+          minimum: 0
+        dismissed:
+          type: integer
+          minimum: 0
+        pending_review:
+          type: integer
+          minimum: 0
+      required:
+      - rule_id
+      - detected
+      - confirmed
+      - dismissed
+      - pending_review
+      additionalProperties: false
+    Statistics:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        messages_received:
+          type: integer
+          minimum: 0
+        duplicate_messages:
+          type: integer
+          minimum: 0
+        unique_messages:
+          type: integer
+          minimum: 0
+        messages_analyzed:
+          type: integer
+          minimum: 0
+        processing_errors:
+          type: integer
+          minimum: 0
+        dropped_messages:
+          type: integer
+          minimum: 0
+        pending_messages:
+          type: integer
+          minimum: 0
+        ml_skipped_messages:
+          type: integer
+          minimum: 0
+        cases_detected:
+          type: integer
+          minimum: 0
+        cases_pending_review:
+          type: integer
+          minimum: 0
+        cases_confirmed:
+          type: integer
+          minimum: 0
+        cases_dismissed:
+          type: integer
+          minimum: 0
+        sanctions_simulated:
+          type: integer
+          minimum: 0
+        sanctions_real_applied_total:
+          type: integer
+          minimum: 0
+        sanctions_by_status:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        rule_counts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleCount'
+        metrics_partial:
+          type: boolean
+        as_of:
+          type: string
+          format: date-time
+      required:
+      - session_id
+      - messages_received
+      - duplicate_messages
+      - unique_messages
+      - messages_analyzed
+      - processing_errors
+      - dropped_messages
+      - pending_messages
+      - ml_skipped_messages
+      - cases_detected
+      - cases_pending_review
+      - cases_confirmed
+      - cases_dismissed
+      - sanctions_simulated
+      - sanctions_real_applied_total
+      - sanctions_by_status
+      - rule_counts
+      - metrics_partial
+      - as_of
+      additionalProperties: false
+    SimulatedMessage:
+      type: object
+      properties:
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message_content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+      required:
+      - message_id
+      - twitch_user_id
+      - username
+      - message_content
+      additionalProperties: false
+    MessageAccepted:
+      type: object
+      properties:
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        session_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - QUEUED
+          - DUPLICATE
+      required:
+      - message_id
+      - session_id
+      - status
+      additionalProperties: false
+    Violation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 1209600
+        detection_method:
+          type: string
+          enum:
+          - DETERMINISTIC
+          - MACHINE_LEARNING
+        confidence_score:
+          anyOf:
+          - type: number
+            minimum: 0
+            maximum: 1
+          - type: 'null'
+        evidence:
+          type: object
+          additionalProperties: true
+        model_version:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+        reviewed_by:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        reviewed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        review_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - rule_id
+      - status
+      - timeout_seconds
+      - detection_method
+      - confidence_score
+      - evidence
+      - model_version
+      - reviewed_by
+      - reviewed_at
+      - review_reason
+      - created_at
+      additionalProperties: false
+    ViolationReview:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/ReviewDecision'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - status
+      - reason
+      additionalProperties: false
+    Case:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/Source'
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username_snapshot:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message_content:
+          type: string
+          maxLength: 4000
+        context_snapshot:
+          type: object
+          additionalProperties: true
+        mode_at_detection:
+          $ref: '#/components/schemas/Mode'
+        mode_epoch:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        received_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Violation'
+          minItems: 1
+          maxItems: 4
+        confirmed_duration_seconds:
+          type: integer
+          minimum: 0
+        potential_duration_seconds:
+          type: integer
+          minimum: 0
+        sanction_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        can_request_timeout:
+          type: boolean
+      required:
+      - id
+      - session_id
+      - channel_id
+      - source
+      - message_id
+      - twitch_user_id
+      - username_snapshot
+      - message_content
+      - context_snapshot
+      - mode_at_detection
+      - mode_epoch
+      - status
+      - received_at
+      - created_at
+      - updated_at
+      - violations
+      - confirmed_duration_seconds
+      - potential_duration_seconds
+      - sanction_id
+      - can_request_timeout
+      additionalProperties: false
+    DevCaseCreate:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message_content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        violated_rule_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleId'
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+      required:
+      - session_id
+      - message_id
+      - twitch_user_id
+      - username
+      - message_content
+      - violated_rule_ids
+      additionalProperties: false
+    SanctionCreate:
+      type: object
+      properties:
+        case_id:
+          type: string
+          format: uuid
+      required:
+      - case_id
+      additionalProperties: false
+    Sanction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        case_id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/Source'
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username_snapshot:
+          type: string
+          minLength: 1
+          maxLength: 100
+        type:
+          type: string
+          enum:
+          - TIMEOUT
+        execution_mode:
+          $ref: '#/components/schemas/Mode'
+        duration_seconds:
+          type: integer
+          minimum: 1
+          maximum: 1209600
+        status:
+          $ref: '#/components/schemas/SanctionStatus'
+        reason:
+          type: string
+          maxLength: 500
+        previous_violations_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        dispatched_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        executed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+        can_revoke:
+          type: boolean
+      required:
+      - id
+      - case_id
+      - channel_id
+      - source
+      - twitch_user_id
+      - username_snapshot
+      - type
+      - execution_mode
+      - duration_seconds
+      - status
+      - reason
+      - previous_violations_count
+      - created_at
+      - dispatched_at
+      - executed_at
+      - expires_at
+      - revoked_at
+      - error_code
+      - can_revoke
+      additionalProperties: false
+    UserSummary:
+      type: object
+      properties:
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username_snapshot:
+          type: string
+          minLength: 1
+          maxLength: 100
+        source:
+          $ref: '#/components/schemas/Source'
+        last_seen_at:
+          type: string
+          format: date-time
+      required:
+      - twitch_user_id
+      - username_snapshot
+      - source
+      - last_seen_at
+      additionalProperties: false
+    History:
+      type: object
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        twitch_user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        username_snapshot:
+          type: string
+          minLength: 1
+          maxLength: 100
+        source:
+          $ref: '#/components/schemas/Source'
+        confirmed_violations:
+          type: integer
+          minimum: 0
+        dismissed_violations:
+          type: integer
+          minimum: 0
+        pending_violations:
+          type: integer
+          minimum: 0
+        confirmed_cases:
+          type: integer
+          minimum: 0
+        dismissed_cases:
+          type: integer
+          minimum: 0
+        pending_cases:
+          type: integer
+          minimum: 0
+        simulated_timeouts:
+          type: integer
+          minimum: 0
+        real_timeouts_applied_total:
+          type: integer
+          minimum: 0
+        last_case_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required:
+      - channel_id
+      - twitch_user_id
+      - username_snapshot
+      - source
+      - confirmed_violations
+      - dismissed_violations
+      - pending_violations
+      - confirmed_cases
+      - dismissed_cases
+      - pending_cases
+      - simulated_timeouts
+      - real_timeouts_applied_total
+      - last_case_at
+      additionalProperties: false
+    HistoryViolation:
+      type: object
+      properties:
+        case_id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        received_at:
+          type: string
+          format: date-time
+        violation:
+          $ref: '#/components/schemas/Violation'
+      required:
+      - case_id
+      - channel_id
+      - received_at
+      - violation
+      additionalProperties: false
+    DevSessionCreate:
+      type: object
+      properties:
+        profile:
+          type: string
+          enum:
+          - deterministic
+          - stub_ml
+          - real_ml
+      required: []
+      additionalProperties: false
+    DevSession:
+      type: object
+      properties:
+        account:
+          $ref: '#/components/schemas/Account'
+        channel:
+          $ref: '#/components/schemas/Channel'
+        profile:
+          type: string
+          enum:
+          - deterministic
+          - stub_ml
+          - real_ml
+      required:
+      - account
+      - channel
+      - profile
+      additionalProperties: false
+    SettingsPatch:
+      type: object
+      properties:
+        moderation_context:
+          type: string
+          maxLength: 2000
+        contextual_terms:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+          maxItems: 100
+          uniqueItems: true
+        allowed_domains:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 253
+          maxItems: 100
+          uniqueItems: true
+        allowed_urls:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 2048
+          maxItems: 100
+          uniqueItems: true
+      required: []
+      additionalProperties: false
+      minProperties: 1
+    Settings:
+      type: object
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        moderation_context:
+          type: string
+          maxLength: 2000
+        contextual_terms:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+          maxItems: 100
+          uniqueItems: true
+        allowed_domains:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 253
+          maxItems: 100
+          uniqueItems: true
+        allowed_urls:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 2048
+          maxItems: 100
+          uniqueItems: true
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - channel_id
+      - moderation_context
+      - contextual_terms
+      - allowed_domains
+      - allowed_urls
+      - updated_at
+      additionalProperties: false
+    SessionPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - page_size
+      - total
+      additionalProperties: false
+    CasePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Case'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - page_size
+      - total
+      additionalProperties: false
+    SanctionPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sanction'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - page_size
+      - total
+      additionalProperties: false
+    UserSummaryPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserSummary'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - page_size
+      - total
+      additionalProperties: false
+    HistoryViolationPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryViolation'
+        page:
+          type: integer
+          minimum: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - page_size
+      - total
+      additionalProperties: false
