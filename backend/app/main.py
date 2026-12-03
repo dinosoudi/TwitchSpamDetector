@@ -14,6 +14,10 @@ from app.core.exceptions import (
     validation_error_handler,
 )
 from app.core.redis import redis_client
+from app.modules.catalogs.router import router as catalogs_router
+from app.modules.history.router import router as history_router
+from app.modules.moderation.router import router as moderation_router
+from app.modules.sanctions.router import router as sanctions_router
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version=settings.app_version)
@@ -44,3 +48,9 @@ async def readiness():
         await connection.execute(text("SELECT 1"))
     await redis_client.ping()
     return {"status": "ready"}
+
+
+app.include_router(catalogs_router, prefix="/api/v1")
+app.include_router(moderation_router, prefix="/api/v1")
+app.include_router(sanctions_router, prefix="/api/v1")
+app.include_router(history_router, prefix="/api/v1")
