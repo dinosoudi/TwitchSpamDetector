@@ -1,9 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.account import get_account_id
 from app.core.db import get_db_session
+from app.modules.channels.service import linked_channel
 from app.modules.history.schemas import (
     HistoryResponse,
     HistoryViolation,
@@ -11,52 +15,44 @@ from app.modules.history.schemas import (
     UserSummary,
     UserSummaryPage,
 )
+from app.modules.sanctions.queries import find_sanctions
+from app.modules.sanctions.schemas import SanctionPage, SanctionStatus
 
 router = APIRouter(prefix="/channels", tags=["History"])
+UserId = Annotated[str, Path(min_length=1, max_length=128)]
+Source = Literal["TWITCH", "SIMULATED"]
 
 
 @router.get("/{channel_id}/users", response_model=UserSummaryPage)
 async def search_users(
-    channel_id: str,
+    channel_id: UUID,
     q: str = Query(min_length=1, max_length=128),
-    source: str = Query(default="TWITCH"),
+    source: Source = "TWITCH",
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    page_size: int = Query(default=25, ge=1, le=100),
     account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if source not in {"TWITCH", "SIMULATED"}:
-        raise HTTPException(status_code=422, detail="Invalid source")
+    await linked_channel(db, account_id, channel_id)
     params = {
         "account_id": account_id,
         "channel_id": channel_id,
-        "q": f"%{q.lower()}%",
+        "q": q,
         "source": source,
     }
-    count = await db.execute(
-        text("""
-        SELECT COUNT(*) FROM (
-            SELECT DISTINCT twitch_user_id
-            FROM moderation_cases
-            WHERE account_id=:account_id
-              AND channel_id=CAST(:channel_id AS uuid)
-              AND source=:source
-              AND (lower(twitch_user_id)=lower(:q) OR lower(username_snapshot) LIKE :q)
-        ) users
-        """),
-        params,
-    )
-    total = int(count.scalar_one())
+    users = """
+        SELECT DISTINCT ON (twitch_user_id) twitch_user_id, username_snapshot,
+               source, received_at AS last_seen_at
+        FROM moderation_cases
+        WHERE account_id=:account_id AND channel_id=:channel_id AND source=:source
+          AND (twitch_user_id=:q OR lower(username_snapshot)=lower(:q))
+        ORDER BY twitch_user_id, received_at DESC, id DESC
+    """
+    total = await db.scalar(text(f"SELECT COUNT(*) FROM ({users}) AS users"), params)
     params.update({"limit": page_size, "offset": (page - 1) * page_size})
     result = await db.execute(
-        text("""
-        SELECT twitch_user_id, username_snapshot, source, MAX(received_at) AS last_seen_at
-        FROM moderation_cases
-        WHERE account_id=:account_id
-          AND channel_id=CAST(:channel_id AS uuid)
-          AND source=:source
-          AND (lower(twitch_user_id)=lower(:q) OR lower(username_snapshot) LIKE :q)
-        GROUP BY twitch_user_id, username_snapshot, source
+        text(f"""
+        SELECT * FROM ({users}) AS users
         ORDER BY last_seen_at DESC, twitch_user_id
         LIMIT :limit OFFSET :offset
         """),
@@ -71,14 +67,12 @@ async def search_users(
 
 @router.get("/{channel_id}/users/{user_id}/history", response_model=HistoryResponse)
 async def get_history(
-    channel_id: str,
-    user_id: str,
-    source: str = Query(default="TWITCH"),
+    channel_id: UUID,
+    user_id: UserId,
+    source: Source = "TWITCH",
     account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if source not in {"TWITCH", "SIMULATED"}:
-        raise HTTPException(status_code=422, detail="Invalid source")
     result = await db.execute(
         text("""
         WITH base AS (
@@ -92,7 +86,7 @@ async def get_history(
             SELECT v.status, v.case_id
             FROM violations v JOIN base b ON b.id=v.case_id
         ), sanctions AS (
-            SELECT s.status, s.execution_mode
+            SELECT s.status, s.executed_at
             FROM sanctions s JOIN base b ON b.id=s.case_id
         )
         SELECT
@@ -107,7 +101,7 @@ async def get_history(
             (SELECT COUNT(*) FROM base WHERE status='DISMISSED') AS dismissed_cases,
             (SELECT COUNT(*) FROM base WHERE status='PENDING_REVIEW') AS pending_cases,
             (SELECT COUNT(*) FROM sanctions WHERE status='SIMULATED') AS simulated_timeouts,
-            (SELECT COUNT(*) FROM sanctions WHERE status='APPLIED') AS real_timeouts_applied_total,
+            (SELECT COUNT(executed_at) FROM sanctions) AS real_timeouts_applied_total,
             (SELECT MAX(received_at) FROM base) AS last_case_at
         """),
         {
@@ -127,18 +121,17 @@ async def get_history(
     "/{channel_id}/users/{user_id}/violations", response_model=HistoryViolationPage
 )
 async def list_user_violations(
-    channel_id: str,
-    user_id: str,
-    source: str = Query(default="TWITCH"),
+    channel_id: UUID,
+    user_id: UserId,
+    source: Source = "TWITCH",
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
-    status: str | None = Query(default=None),
-    rule_id: int | None = Query(default=None),
+    page_size: int = Query(default=25, ge=1, le=100),
+    status: Literal["CONFIRMED", "DISMISSED", "PENDING_REVIEW"] | None = None,
+    rule_id: int | None = Query(default=None, ge=1, le=4),
     account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if source not in {"TWITCH", "SIMULATED"}:
-        raise HTTPException(status_code=422, detail="Invalid source")
+    await linked_channel(db, account_id, channel_id)
     conditions = [
         "c.account_id=:account_id",
         "c.channel_id=CAST(:channel_id AS uuid)",
@@ -190,4 +183,30 @@ async def list_user_violations(
     ]
     return HistoryViolationPage(
         items=items, page=page, page_size=page_size, total=total
+    )
+
+
+@router.get("/{channel_id}/users/{user_id}/sanctions", response_model=SanctionPage)
+async def list_user_sanctions(
+    channel_id: UUID,
+    user_id: UserId,
+    source: Source = "TWITCH",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    status: SanctionStatus | None = None,
+    execution_mode: Literal["ACTIVE", "OBSERVATION"] | None = None,
+    account_id=Depends(get_account_id),
+    db: AsyncSession = Depends(get_db_session),
+):
+    await linked_channel(db, account_id, channel_id)
+    return await find_sanctions(
+        db,
+        account_id,
+        page=page,
+        page_size=page_size,
+        channel_id=channel_id,
+        source=source,
+        user_id=user_id,
+        status=status,
+        execution_mode=execution_mode,
     )

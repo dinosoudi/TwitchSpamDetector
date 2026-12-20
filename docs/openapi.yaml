@@ -2580,6 +2580,8 @@ components:
       properties:
         profile:
           type: string
+          description: En fase 4 está disponible el perfil deterministic. Los perfiles ML devuelven 422 hasta su implementación.
+          default: deterministic
           enum:
           - deterministic
           - stub_ml

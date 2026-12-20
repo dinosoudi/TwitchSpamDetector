@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,9 +58,13 @@ class ViolationReviewRequest(BaseModel):
 
 
 class DevCaseCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     session_id: UUID
     message_id: str = Field(min_length=1, max_length=128)
     twitch_user_id: str = Field(min_length=1, max_length=128)
     username: str = Field(min_length=1, max_length=100)
     message_content: str = Field(min_length=1, max_length=4000)
-    violated_rule_ids: list[int] = Field(min_length=1, max_length=4)
+    violated_rule_ids: list[Annotated[int, Field(ge=1, le=4)]] = Field(
+        min_length=1, max_length=4
+    )

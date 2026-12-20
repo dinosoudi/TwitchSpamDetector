@@ -1,29 +1,37 @@
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.account import get_account_id
 from app.core.db import get_db_session
+from app.modules.detection.contract import DetectionContext, DetectionResult
 from app.modules.moderation.schemas import (
     CasePageResponse,
     CaseResponse,
     DevCaseCreate,
     ViolationReviewRequest,
 )
+from app.modules.moderation.service import enabled_rules, persist_findings
+from app.modules.sanctions.service import (
+    CASE,
+    eligible,
+    insert_sanction,
+    sanction_summary,
+)
 
 router = APIRouter(prefix="/moderation-cases", tags=["Cases"])
+dev_router = APIRouter(prefix="/moderation-cases", tags=["Dev"])
 
 
-async def get_case(db: AsyncSession, account_id, case_id):
+async def get_case(db: AsyncSession, account_id, case_id, *, lock: bool = False):
+    query = (
+        "SELECT * FROM moderation_cases WHERE id=:case_id AND account_id=:account_id"
+    )
     result = await db.execute(
-        text("""
-        SELECT c.*
-        FROM moderation_cases c
-        WHERE c.id = :case_id AND c.account_id = :account_id
-        """),
+        text(query + (" FOR UPDATE" if lock else "")),
         {"case_id": case_id, "account_id": account_id},
     )
     row = result.mappings().first()
@@ -60,6 +68,13 @@ async def build_case(db: AsyncSession, account_id, case_row) -> CaseResponse:
         {"case_id": case_row["id"]},
     )
     sanction_id = sanction.scalar_one_or_none()
+    current_case = None
+    if confirmed and sanction_id is None and case_row["mode_at_detection"] == "ACTIVE":
+        current_case = (
+            (await db.execute(CASE, {"account": account_id, "case_id": case_row["id"]}))
+            .mappings()
+            .first()
+        )
     return CaseResponse(
         **dict(case_row),
         violations=violations,
@@ -67,10 +82,7 @@ async def build_case(db: AsyncSession, account_id, case_row) -> CaseResponse:
         potential_duration_seconds=potential,
         sanction_id=sanction_id,
         can_request_timeout=(
-            case_row["status"] == "CONFIRMED"
-            and case_row["source"] == "TWITCH"
-            and case_row["mode_at_detection"] == "ACTIVE"
-            and sanction_id is None
+            bool(current_case and eligible(current_case, datetime.now(UTC)))
         ),
     )
 
@@ -78,12 +90,12 @@ async def build_case(db: AsyncSession, account_id, case_row) -> CaseResponse:
 @router.get("", response_model=CasePageResponse)
 async def list_cases(
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
-    channel_id: str | None = Query(default=None),
-    session_id: str | None = Query(default=None),
+    page_size: int = Query(default=25, ge=1, le=100),
+    channel_id: UUID | None = Query(default=None),
+    session_id: UUID | None = Query(default=None),
     source: str | None = Query(default=None),
-    user_id: str | None = Query(default=None),
-    rule_id: int | None = Query(default=None),
+    user_id: str | None = Query(default=None, min_length=1, max_length=128),
+    rule_id: int | None = Query(default=None, ge=1, le=4),
     status: str | None = Query(default=None),
     from_: datetime | None = Query(default=None, alias="from"),
     to: datetime | None = Query(default=None),
@@ -149,7 +161,7 @@ async def list_cases(
 
 @router.get("/{case_id}", response_model=CaseResponse)
 async def get_moderation_case(
-    case_id: str,
+    case_id: UUID,
     account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -159,15 +171,16 @@ async def get_moderation_case(
 
 @router.patch("/{case_id}/violations/{violation_id}", response_model=CaseResponse)
 async def review_violation(
-    case_id: str,
-    violation_id: str,
+    case_id: UUID,
+    violation_id: UUID,
     payload: ViolationReviewRequest,
+    request: Request,
     x_account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
     if payload.status not in {"CONFIRMED", "DISMISSED"}:
         raise HTTPException(status_code=422, detail="Invalid review status")
-    case_row = await get_case(db, x_account_id, case_id)
+    case_row = await get_case(db, x_account_id, case_id, lock=True)
     result = await db.execute(
         text(
             "SELECT * FROM violations WHERE id=CAST(:id AS uuid) AND case_id=CAST(:case_id AS uuid)"
@@ -204,19 +217,16 @@ async def review_violation(
         ),
         {"case_id": case_id},
     )
-    if not unresolved.scalar_one():
+    has_pending = unresolved.scalar_one()
+    case_status = case_row["status"]
+    if not has_pending:
         confirmed = await db.execute(
             text(
                 "SELECT EXISTS(SELECT 1 FROM violations WHERE case_id=CAST(:case_id AS uuid) AND status='CONFIRMED')"
             ),
             {"case_id": case_id},
         )
-        await db.execute(
-            text(
-                "SELECT EXISTS(SELECT 1 FROM violations WHERE case_id=CAST(:case_id AS uuid) AND status='DISMISSED')"
-            ),
-            {"case_id": case_id},
-        )
+
         case_status = "CONFIRMED" if confirmed.scalar_one() else "DISMISSED"
         await db.execute(
             text(
@@ -225,116 +235,65 @@ async def review_violation(
             {"status": case_status, "now": datetime.now(UTC), "case_id": case_id},
         )
     await db.commit()
+    if not has_pending and case_status == "CONFIRMED":
+        await request.app.state.sanctions.decide(db, x_account_id, case_id)
     row = await get_case(db, x_account_id, case_id)
     return await build_case(db, x_account_id, row)
 
 
-@router.post("", response_model=CaseResponse, status_code=201)
+@dev_router.post("", response_model=CaseResponse, status_code=201)
 async def create_dev_case(
     payload: DevCaseCreate,
-    environment: str = Header(default="development", alias="X-Environment"),
+    request: Request,
     account_id=Depends(get_account_id),
     db: AsyncSession = Depends(get_db_session),
 ):
-    if environment != "development" and environment != "test":
+    if not request.app.state.sessions.settings.development:
         raise HTTPException(status_code=403, detail="Development cases are disabled")
 
     session = await db.execute(
         text("""
-        SELECT * FROM monitoring_sessions
-        WHERE id=:session_id AND account_id=:account_id
-          AND source='SIMULATED' AND mode='OBSERVATION'
+        SELECT * FROM monitoring_sessions WHERE id=:session_id AND account_id=:account_id
+          AND source='SIMULATED' AND mode='OBSERVATION' AND status='RUNNING'
         """),
         {"session_id": payload.session_id, "account_id": account_id},
     )
-    session_row = session.mappings().first()
-    if session_row is None:
+    row = session.mappings().one_or_none()
+    if row is None:
         raise HTTPException(
             status_code=404, detail="Simulated monitoring session not found"
         )
 
-    duplicate = await db.execute(
-        text("""
-        SELECT id FROM moderation_cases
-        WHERE account_id=:account_id AND channel_id=:channel_id
-          AND source='SIMULATED' AND message_id=:message_id
-        """),
-        {
-            "account_id": account_id,
-            "channel_id": session_row["channel_id"],
-            "message_id": payload.message_id,
-        },
-    )
-    if duplicate.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=409, detail="Message already exists")
+    ids = set(payload.violated_rule_ids)
+    if len(await enabled_rules(db, list(ids))) != len(ids):
+        raise HTTPException(status_code=422, detail="One or more rules are disabled")
 
-    now = datetime.now(UTC)
-    case_id = uuid4()
-    await db.execute(
-        text("""
-        INSERT INTO moderation_cases
-        (id,session_id,account_id,channel_id,source,message_id,twitch_user_id,
-         username_snapshot,message_content,context_snapshot,mode_at_detection,
-         mode_epoch,status,received_at,created_at,updated_at)
-        VALUES
-        (:id,:session_id,:account_id,:channel_id,'SIMULATED',:message_id,:twitch_user_id,
-         :username,:message_content,'{}','OBSERVATION',:mode_epoch,'CONFIRMED',:now,:now,:now)
-        """),
-        {
-            "id": case_id,
-            "session_id": payload.session_id,
-            "account_id": account_id,
-            "channel_id": session_row["channel_id"],
-            "message_id": payload.message_id,
-            "twitch_user_id": payload.twitch_user_id,
-            "username": payload.username,
-            "message_content": payload.message_content,
-            "mode_epoch": session_row["mode_epoch"],
-            "now": now,
-        },
+    context = DetectionContext(
+        str(account_id),
+        str(row["channel_id"]),
+        str(row["id"]),
+        "SIMULATED",
+        payload.twitch_user_id,
+        payload.username,
+        payload.message_id,
+        payload.message_content,
+        mode_epoch=row["mode_epoch"],
     )
-
-    rule_result = await db.execute(
-        text(
-            "SELECT id, timeout_seconds FROM rules WHERE id=ANY(:ids) AND enabled=true"
-        ),
-        {"ids": payload.violated_rule_ids},
+    case_id = await persist_findings(
+        db,
+        context,
+        [
+            DetectionResult(rule, True, {"synthetic_fixture": True}, "DETERMINISTIC")
+            for rule in sorted(ids)
+        ],
+        {},
     )
-    rules = list(rule_result.mappings().all())
-    if len(rules) != len(set(payload.violated_rule_ids)):
-        await db.rollback()
+    if not case_id:
         raise HTTPException(
-            status_code=422, detail="One or more rules are invalid or disabled"
+            status_code=409, detail="Message already exists or the rules are disabled"
         )
-    for rule in rules:
-        await db.execute(
-            text("""
-            INSERT INTO violations
-            (id,case_id,rule_id,status,timeout_seconds,detection_method,
-             confidence_score,evidence,model_version,created_at)
-            VALUES (:id,:case_id,:rule_id,'CONFIRMED',:timeout_seconds,
-                    'DETERMINISTIC',1.0,'{}',NULL,:now)
-            """),
-            {
-                "id": uuid4(),
-                "case_id": case_id,
-                "rule_id": rule["id"],
-                "timeout_seconds": rule["timeout_seconds"],
-                "now": now,
-            },
-        )
-
-    duration = sum(rule["timeout_seconds"] for rule in rules)
-    await db.execute(
-        text("""
-        INSERT INTO sanctions
-        (id,case_id,type,execution_mode,duration_seconds,status,reason,
-         previous_violations_count,created_at)
-        VALUES (:id,:case_id,'TIMEOUT','OBSERVATION',:duration,'SIMULATED',
-                'Synthetic development case',0,:now)
-        """),
-        {"id": uuid4(), "case_id": case_id, "duration": duration, "now": now},
-    )
+    case = await get_case(db, account_id, case_id)
+    duration, reason, previous, _ = await sanction_summary(db, case)
+    await insert_sanction(db, case_id, duration, reason, previous, simulated=True)
     await db.commit()
-    row = await get_case(db, account_id, case_id)
-    return await build_case(db, account_id, row)
+    return await build_case(db, account_id, case)

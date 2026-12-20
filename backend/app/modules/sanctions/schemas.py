@@ -1,10 +1,24 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
+SanctionStatus = Literal[
+    "SIMULATED",
+    "PENDING",
+    "APPLIED",
+    "FAILED",
+    "UNKNOWN",
+    "EXPIRED",
+    "REVOKED",
+    "CANCELLED",
+]
 
 
 class SanctionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     case_id: UUID
 
 

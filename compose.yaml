@@ -38,8 +38,16 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://twitch:twitch@postgres:5432/twitch_spam_detector}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      ENVIRONMENT: ${APP_ENVIRONMENT:-development}
-      DEBUG: ${APP_DEBUG:-true}
+      APP_ENVIRONMENT: ${APP_ENVIRONMENT:-development}
+      APP_DEBUG: ${APP_DEBUG:-true}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8000}
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      TWITCH_REDIRECT_URI: ${TWITCH_REDIRECT_URI:-http://localhost:8000/api/v1/auth/twitch/callback}
+      TWITCH_TOKEN_KEY: ${TWITCH_TOKEN_KEY:-}
+      RETENTION_HMAC_KEY: ${RETENTION_HMAC_KEY:-}
+      DEV_KEY: ${DEV_KEY:-}
+      DEV_NETWORKS: ${DEV_NETWORKS:-}
     depends_on:
       postgres:
         condition: service_healthy

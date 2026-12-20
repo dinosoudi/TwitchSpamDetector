@@ -1,109 +1,139 @@
-from uuid import uuid4
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock
 
-import asyncpg
+import httpx
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
-
-from app.core.db import get_db_session
-from app.main import app
-
-DATABASE_URL = "postgresql://twitch:twitch@127.0.0.1:5432/twitch_spam_detector"
+import yaml
+from redis.exceptions import RedisError
 
 
-@pytest_asyncio.fixture
-async def rest_data():
-    account_id = uuid4()
-    channel_id = uuid4()
-    session_id = uuid4()
-    conn = await asyncpg.connect(DATABASE_URL)
-
-    await conn.execute(
-        """
-        INSERT INTO accounts(id,twitch_user_id,login,display_name)
-        VALUES($1,$2,'test_account','Test Account')
-        """,
-        account_id,
-        f"test-{account_id}",
-    )
-    await conn.execute(
-        """
-        INSERT INTO channels(id,twitch_channel_id,login,display_name)
-        VALUES($1,$2,'test_channel','Test Channel')
-        """,
-        channel_id,
-        f"channel-{channel_id}",
-    )
-    await conn.execute(
-        """
-        INSERT INTO channel_settings(account_id,channel_id)
-        VALUES($1,$2)
-        """,
-        account_id,
-        channel_id,
-    )
-    await conn.execute(
-        """
-        INSERT INTO monitoring_sessions
-        (id,account_id,channel_id,source,mode,mode_epoch,status,connection_status)
-        VALUES($1,$2,$3,'SIMULATED','OBSERVATION',1,'RUNNING','CONNECTED')
-        """,
-        session_id,
-        account_id,
-        channel_id,
-    )
-
-    yield {
-        "account_id": str(account_id),
-        "channel_id": str(channel_id),
-        "session_id": str(session_id),
+@pytest.mark.parametrize("environment", ["test", "production"])
+def test_versioned_routes_match_openapi(services, environment):
+    contract = Path(__file__).resolve().parents[2] / "docs" / "openapi.yaml"
+    spec = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    prefix = spec["servers"][0]["url"]
+    expected = {
+        (prefix + path, method)
+        for path, operations in spec["paths"].items()
+        for method, operation in operations.items()
+        if environment == "test" or not operation.get("x-dev-only")
     }
-
-    await conn.execute(
-        "DELETE FROM sanctions WHERE case_id IN (SELECT id FROM moderation_cases WHERE account_id=$1)",
-        account_id,
-    )
-    await conn.execute(
-        "DELETE FROM violations WHERE case_id IN (SELECT id FROM moderation_cases WHERE account_id=$1)",
-        account_id,
-    )
-    await conn.execute("DELETE FROM moderation_cases WHERE account_id=$1", account_id)
-    await conn.execute(
-        "DELETE FROM monitoring_sessions WHERE account_id=$1", account_id
-    )
-    await conn.execute("DELETE FROM channel_settings WHERE account_id=$1", account_id)
-    await conn.execute("DELETE FROM channels WHERE id=$1", channel_id)
-    await conn.execute("DELETE FROM accounts WHERE id=$1", account_id)
-    await conn.close()
-
-
-@pytest_asyncio.fixture
-async def client(rest_data):
-    test_engine = create_async_engine(
-        "postgresql+asyncpg://twitch:twitch@127.0.0.1:5432/twitch_spam_detector",
-        poolclass=NullPool,
-    )
-    test_sessions = async_sessionmaker(test_engine, expire_on_commit=False)
-
-    async def override_db_session():
-        async with test_sessions() as session:
-            yield session
-
-    app.dependency_overrides[get_db_session] = override_db_session
-    headers = {
-        "X-Account-ID": rest_data["account_id"],
-        "X-Environment": "development",
+    registered = services.app(environment=environment).openapi()["paths"]
+    actual = {
+        (path, method)
+        for path, operations in registered.items()
+        if path.startswith(prefix + "/")
+        for method in operations
     }
-    transport = ASGITransport(app=app)
-    async with AsyncClient(
-        transport=transport, base_url="http://test", headers=headers
-    ) as http:
-        yield http
+    assert actual == expected
 
-    app.dependency_overrides.pop(get_db_session, None)
-    await test_engine.dispose()
+
+@pytest.mark.asyncio
+async def test_readiness_and_private_catalog(services, monkeypatch):
+    app = services.app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as browser:
+        assert (await browser.get("/api/v1/health")).json() == {"status": "ok"}
+        assert (await browser.get("/health/ready")).json() == {"status": "ready"}
+        assert (await browser.get("/api/v1/catalogs/rules")).status_code == 401
+        monkeypatch.setattr(services.redis, "ping", AsyncMock(side_effect=RedisError()))
+        response = await browser.get("/api/v1/health")
+        assert response.status_code == 503
+        assert response.json()["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_interleaved_repetition_and_user_history(simulated, app_under_test):
+    client, data, state = simulated
+    path = f"/api/v1/monitoring-sessions/{data['session_id']}"
+    messages = [
+        "saludo inicial",
+        "azul",
+        "verde claro",
+        "azul",
+        "verdes claro",
+        "azul",
+        "verde claro",
+        "azul",
+        "verde claro",
+        "azul",
+        "verde claro",
+        "azul",
+    ]
+    for index, message in enumerate(messages, start=1):
+        accepted = await client.post(
+            f"{path}/messages",
+            json={
+                "message_id": str(index),
+                "twitch_user_id": "123",
+                "username": "FirstName" if index < 11 else "NewName",
+                "message_content": message,
+            },
+        )
+        assert accepted.status_code == 202
+    await asyncio.wait_for(state.monitoring.queue.join(), 5)
+    metrics = (await client.get(f"{path}/statistics")).json()
+    assert metrics["messages_analyzed"] == metrics["unique_messages"] == 12
+    assert metrics["cases_confirmed"] == metrics["sanctions_simulated"] == 4
+    assert metrics["sanctions_real_applied_total"] == metrics["processing_errors"] == 0
+    cases = (await client.get("/api/v1/moderation-cases")).json()["items"]
+    assert {case["message_id"] for case in cases} == {"8", "10", "11", "12"}
+    assert all([v["rule_id"] for v in case["violations"]] == [4] for case in cases)
+
+    users = f"/api/v1/channels/{data['channel_id']}/users"
+    source = {"source": "SIMULATED"}
+    for query in ("123", "newname"):
+        result = (await client.get(users, params={**source, "q": query})).json()
+        assert result["total"] == len(result["items"]) == 1
+        assert result["items"][0]["username_snapshot"] == "NewName"
+    for query in ("name", "%"):
+        result = (await client.get(users, params={**source, "q": query})).json()
+        assert result["total"] == 0
+    sanctions = f"{users}/123/sanctions"
+    assert (await client.get(sanctions)).json()["total"] == 0
+    first_page = await client.get(
+        sanctions,
+        params={
+            **source,
+            "status": "SIMULATED",
+            "execution_mode": "OBSERVATION",
+            "page_size": 2,
+        },
+    )
+    assert first_page.json()["total"] == 4
+    assert len(first_page.json()["items"]) == 2
+    assert all(row["duration_seconds"] == 300 for row in first_page.json()["items"])
+    assert (await client.get(sanctions, params={**source, "status": "FAILED"})).json()[
+        "total"
+    ] == 0
+    assert (
+        await client.get(sanctions, params={"status": "invalid"})
+    ).status_code == 422
+    assert (await client.get(f"{users}/456/sanctions", params=source)).json()[
+        "total"
+    ] == 0
+    assert (await client.get(f"{users}/123/violations", params=source)).json()[
+        "total"
+    ] == 4
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_under_test), base_url="http://test"
+    ) as other:
+        dev = await other.post(
+            "/api/v1/dev/session", headers={"X-Dev-Key": "development-fixture"}, json={}
+        )
+        assert dev.status_code == 201
+        assert (await other.get(sanctions, params=source)).status_code == 404
+        assert (await other.get(f"{path}/statistics")).status_code == 404
+        await other.post(
+            "/api/v1/auth/logout",
+            headers={
+                "Origin": "http://test",
+                "X-CSRF-Token": dev.json()["account"]["csrf_token"],
+            },
+        )
 
 
 @pytest.mark.asyncio
@@ -174,4 +204,5 @@ async def test_sanctions_are_listed_without_external_dispatch(client, rest_data)
         "/api/v1/sanctions",
         json={"case_id": case["id"]},
     )
-    assert real_request.status_code == 202 or real_request.status_code == 501
+    assert real_request.status_code == 202
+    assert real_request.json()["status"] == "SIMULATED"

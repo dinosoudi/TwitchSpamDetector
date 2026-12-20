@@ -68,7 +68,10 @@ async def validation_error_handler(request: Request, exc: Exception) -> JSONResp
             "VALIDATION_ERROR",
             "Request validation failed",
             request_id,
-            validation_exc.errors(),
+            [
+                {"loc": item["loc"], "type": item["type"], "msg": item["msg"]}
+                for item in validation_exc.errors()
+            ],
         ),
     )
 

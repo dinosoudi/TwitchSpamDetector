@@ -1,11 +1,13 @@
 from uuid import UUID
 
-from fastapi import Header, HTTPException
+from fastapi import Depends, Request
+
+from app.modules.auth.sessions import WebSession
 
 
-async def get_account_id(
-    x_account_id: UUID | None = Header(default=None, alias="X-Account-ID"),
-) -> UUID:
-    if x_account_id is None:
-        raise HTTPException(status_code=401, detail="Session account is required")
-    return x_account_id
+async def get_web_session(request: Request) -> WebSession:
+    return await request.app.state.sessions.read(request)
+
+
+async def get_account_id(session: WebSession = Depends(get_web_session)) -> UUID:
+    return session.account_id
