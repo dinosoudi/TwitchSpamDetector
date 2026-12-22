@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from redis.asyncio import Redis
@@ -10,8 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.detection.contract import DetectionContext, Detector
 from app.modules.detection.links import UnauthorizedLinkDetector
+from app.modules.detection.ml.runtime import MLRuntime
 from app.modules.detection.repetition import MessageRepetitionDetector
 from app.modules.moderation.service import persist_findings
+
+
+@dataclass(frozen=True)
+class Decision:
+    case_id: UUID | None = None
+    ml_skipped: bool = True
 
 
 class DetectionPipeline:
@@ -20,6 +27,7 @@ class DetectionPipeline:
         redis: Redis,
         detectors: Sequence[Detector] | None = None,
         retention_key: str = "",
+        ml: MLRuntime | None = None,
     ):
         self.detectors = (
             detectors
@@ -30,8 +38,9 @@ class DetectionPipeline:
             )
         )
         self.retention_key = retention_key
+        self.ml = ml
 
-    async def process(self, db: AsyncSession, context: DetectionContext) -> UUID | None:
+    async def process(self, db: AsyncSession, context: DetectionContext) -> Decision:
         result = await db.execute(
             text("""
                 SELECT cs.* FROM monitoring_sessions s
@@ -48,7 +57,7 @@ class DetectionPipeline:
         )
         settings = result.mappings().first()
         if settings is None:
-            return None
+            return Decision()
         known = await db.scalar(
             text("""
             SELECT EXISTS(SELECT 1 FROM moderation_cases WHERE account_id=:account
@@ -62,10 +71,10 @@ class DetectionPipeline:
             },
         )
         if known:
-            return None
+            return Decision()
         if context.source == "TWITCH":
             if not self.retention_key:
-                return None
+                return Decision()
             subject = hmac.new(
                 self.retention_key.encode(),
                 context.twitch_user_id.encode(),
@@ -78,7 +87,7 @@ class DetectionPipeline:
                 {"subject": subject},
             )
             if excluded:
-                return None
+                return Decision()
         context = replace(
             context,
             allowed_domains=tuple(settings["allowed_domains"]),
@@ -89,13 +98,22 @@ class DetectionPipeline:
             finding = await detector.detect(context)
             if finding.detected:
                 findings.append(finding)
-        return await persist_findings(
+        snapshot = {
+            "moderation_context": settings["moderation_context"],
+            "contextual_terms": settings["contextual_terms"],
+            "protected_sender": context.is_moderator,
+        }
+        skipped = True
+        if self.ml is not None and context.profile != "deterministic":
+            ml_findings, failures = await self.ml.evaluate(context)
+            findings.extend(ml_findings)
+            skipped = context.profile == "stub_ml" or bool(failures)
+            if failures:
+                snapshot["ml_failures"] = failures
+        case_id = await persist_findings(
             db,
             context,
             findings,
-            {
-                "moderation_context": settings["moderation_context"],
-                "contextual_terms": settings["contextual_terms"],
-                "protected_sender": context.is_moderator,
-            },
+            snapshot,
         )
+        return Decision(case_id, skipped)

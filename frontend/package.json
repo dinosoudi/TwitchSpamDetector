@@ -1,0 +1,28 @@
+{
+  "name": "twitch-spam-detector",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.9",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "lucide-react": "1.94.0",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router-dom": "7.18.8",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

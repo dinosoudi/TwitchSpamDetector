@@ -1,0 +1,51 @@
+{
+  "profile": "deterministic",
+  "seconds": 60,
+  "rate_per_min": 1000,
+  "python": "3.12.16",
+  "os": "Windows",
+  "k6": {
+    "iterations": 1001,
+    "accepted": 1001,
+    "duplicates": 0,
+    "rejected": 0,
+    "dropped_iterations": 0
+  },
+  "metrics": {
+    "messages_received": 1001,
+    "unique_messages": 1001,
+    "duplicate_messages": 0,
+    "messages_analyzed": 1001,
+    "processing_errors": 0,
+    "ml_skipped_messages": 1001,
+    "dropped_messages": 0,
+    "pending_messages": 0,
+    "cases_detected": 214,
+    "cases_pending_review": 0,
+    "sanctions_simulated": 214,
+    "sanctions_real_applied_total": 0
+  },
+  "timed": 1001,
+  "p50_ms": 15.0,
+  "p95_ms": 32.0,
+  "p99_ms": 218.0,
+  "pending_at_stop": 0,
+  "peak_queue_sampled": 5,
+  "decision_blocks": [
+    {
+      "first_decision": 1,
+      "count": 1000,
+      "p95_ms": 32.0
+    },
+    {
+      "first_decision": 1001,
+      "count": 1,
+      "p95_ms": 0.0
+    }
+  ],
+  "drain_seconds": 0.0,
+  "elapsed_seconds": 60.11,
+  "processed_per_second": 16.653,
+  "cpu_percent_one_core": 8.2,
+  "peak_rss_mib": 109.3
+}

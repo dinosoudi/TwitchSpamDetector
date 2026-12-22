@@ -16,9 +16,33 @@ dependencies = [
     "websockets>=14",
 ]
 
+[project.optional-dependencies]
+ml-cpu = ["torch==2.11.0", "transformers==5.27.1", "sentencepiece>=0.2.1"]
+ml-cuda = ["torch==2.11.0", "transformers==5.27.1", "sentencepiece>=0.2.1"]
+
+[tool.uv]
+conflicts = [[{ extra = "ml-cpu" }, { extra = "ml-cuda" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "ml-cpu" },
+    { index = "pytorch-cu128", extra = "ml-cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [dependency-groups]
 dev = [
     "mypy>=2.4.1",
+    "psutil>=6",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
@@ -26,6 +50,10 @@ dev = [
 
 [tool.ruff.lint]
 ignore = ["B008"]
+
+[[tool.mypy.overrides]]
+module = ["torch.*", "transformers.*", "huggingface_hub.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = "-q"

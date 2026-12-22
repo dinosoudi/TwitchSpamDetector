@@ -45,8 +45,8 @@ async def sanction_summary(db: AsyncSession, case) -> tuple[int, str, int, bool]
         (
             await db.execute(
                 text("""
-        SELECT v.timeout_seconds,r.code,v.reviewed_by FROM violations v JOIN rules r ON r.id=v.rule_id
-        WHERE v.case_id=:id AND v.status='CONFIRMED' ORDER BY v.rule_id
+        SELECT v.timeout_seconds,r.code,v.reviewed_by,v.status FROM violations v JOIN rules r ON r.id=v.rule_id
+        WHERE v.case_id=:id ORDER BY v.rule_id
     """),
                 {"id": case["id"]},
             )
@@ -69,9 +69,10 @@ async def sanction_summary(db: AsyncSession, case) -> tuple[int, str, int, bool]
             "received": case["received_at"],
         },
     )
+    confirmed = [row for row in rows if row["status"] == "CONFIRMED"]
     return (
-        sum(row["timeout_seconds"] for row in rows),
-        ", ".join(row["code"] for row in rows),
+        sum(row["timeout_seconds"] for row in confirmed),
+        ", ".join(row["code"] for row in confirmed),
         int(previous or 0),
         any(row["reviewed_by"] is not None for row in rows),
     )
@@ -158,7 +159,7 @@ class SanctionService:
                 )
                 await db.commit()
                 return result or await db.scalar(SANCTION, {"case_id": case_id})
-            if reviewed and not manual:
+            if (reviewed or case["context_snapshot"].get("ml_failures")) and not manual:
                 return None
             sanction = await insert_sanction(
                 db, case_id, duration, reason, previous, simulated=False

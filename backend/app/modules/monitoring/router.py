@@ -85,6 +85,8 @@ async def start(
                 "LIVE_NOT_CONFIGURED", "Live chat retention must be configured", 503
             )
         await app.tokens.credentials(session.account_id)
+        if app.sessions.settings.live_ml:
+            await app.monitoring.prepare_ml()
         connection = "CONNECTING"
     try:
         row = (

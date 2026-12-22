@@ -264,6 +264,10 @@ postgres_data/
 data/postgres/
 data/redis/
 redis_data/
+hf_cache/
+models--*/
+*.safetensors
+pytorch_model*.bin
 dump.rdb
 
 # ------------------------------

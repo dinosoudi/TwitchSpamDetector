@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID
@@ -14,6 +15,8 @@ from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.modules.channels.service import linked_channel, twitch_permissions
 from app.modules.detection.contract import DetectionContext
+from app.modules.detection.ml.models import Profile
+from app.modules.detection.ml.runtime import MLRuntime
 from app.modules.detection.pipeline import DetectionPipeline
 from app.modules.detection.repetition import register_delivery
 from app.modules.twitch.client import TwitchError
@@ -61,14 +64,28 @@ class MonitoringService:
         self.tokens = tokens
         self.sanctions = sanctions
         self.locks = locks
+        self.ml = MLRuntime(settings)
         self.pipeline = DetectionPipeline(
-            redis, retention_key=settings.retention_hmac_key.get_secret_value()
+            redis,
+            retention_key=settings.retention_hmac_key.get_secret_value(),
+            ml=self.ml,
         )
         self.queue: asyncio.Queue[DetectionContext] = asyncio.Queue(maxsize=1000)
         self.worker: asyncio.Task | None = None
         self.maintenance: asyncio.Task | None = None
         self.eventsub: dict[UUID, asyncio.Task] = {}
         self.intake_lock = asyncio.Lock()
+        self.on_decision: Callable[[float], None] | None = None
+
+    async def prepare_ml(self) -> None:
+        try:
+            await self.ml.prepare()
+        except (ImportError, OSError, ValueError, RuntimeError) as error:
+            raise AppError(
+                "ML_UNAVAILABLE",
+                "Check the ML dependencies, local weights and device",
+                503,
+            ) from error
 
     def is_dev_host(self, host: str) -> bool:
         try:
@@ -115,6 +132,7 @@ class MonitoringService:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.eventsub.clear()
+        self.ml.close()
 
     async def start_eventsub(self, row, broadcaster: str) -> None:
         session_id, account = row["id"], row["account_id"]
@@ -308,11 +326,16 @@ class MonitoringService:
         message: ChatMessage,
         *,
         live: bool = False,
+        profile: Profile = "deterministic",
         received_at: datetime | None = None,
         received_clock: float | None = None,
     ) -> str:
         async with self.intake_lock:
-            return await self._enqueue(row, message, live, received_at, received_clock)
+            if row["source"] == "TWITCH":
+                profile = "real_ml" if self.settings.live_ml else "deterministic"
+            return await self._enqueue(
+                row, message, live, received_at, received_clock, profile
+            )
 
     async def _enqueue(
         self,
@@ -321,6 +344,7 @@ class MonitoringService:
         live: bool,
         received_at: datetime | None,
         received_clock: float | None,
+        profile: Profile,
     ) -> str:
         context = DetectionContext(
             account_id=str(row["account_id"]),
@@ -334,6 +358,7 @@ class MonitoringService:
             mode=row["mode"],
             mode_epoch=row["mode_epoch"],
             is_moderator=message.protected,
+            profile=profile,
             received_at=received_at or datetime.now(UTC),
             received_clock=received_clock
             if received_clock is not None
@@ -357,11 +382,11 @@ class MonitoringService:
         self.queue.put_nowait(context)
         return "QUEUED"
 
-    async def count(self, session: str, field: str) -> None:
+    async def count(self, session: str, field: str, *, ml_skipped: bool) -> None:
         async with self.redis.pipeline(transaction=True) as pipe:
             key = f"metrics:{session}"
             pipe.hincrby(key, field, 1)
-            if field == "messages_analyzed":
+            if field == "messages_analyzed" and ml_skipped:
                 pipe.hincrby(key, "ml_skipped_messages", 1)
             pipe.expire(key, METRICS_TTL)
             await pipe.execute()
@@ -370,6 +395,7 @@ class MonitoringService:
         while True:
             context = await self.queue.get()
             field = "messages_analyzed"
+            ml_skipped = True
             try:
                 account = UUID(context.account_id)
                 async with self.db() as db:
@@ -379,15 +405,21 @@ class MonitoringService:
                     ] != "RUNNING" or not await self.tokens.sessions.active(account):
                         field = "dropped_messages"
                     else:
-                        case_id = await self.pipeline.process(db, context)
+                        decision = await self.pipeline.process(db, context)
+                        ml_skipped = decision.ml_skipped
                         await db.commit()
-                        if case_id:
+                        if decision.case_id:
                             await self.sanctions.decide(
                                 db,
                                 account,
-                                case_id,
+                                decision.case_id,
                                 moderator_message=context.is_moderator,
                             )
+                        if (
+                            self.on_decision is not None
+                            and context.source == "SIMULATED"
+                        ):
+                            self.on_decision(monotonic() - context.received_clock)
             except asyncio.CancelledError:
                 field = "dropped_messages"
                 raise
@@ -400,7 +432,7 @@ class MonitoringService:
                 field = "processing_errors"
             finally:
                 try:
-                    await self.count(context.session_id, field)
+                    await self.count(context.session_id, field, ml_skipped=ml_skipped)
                 except RedisError:
                     logger.warning(
                         "Detection metrics unavailable (session %s)", context.session_id

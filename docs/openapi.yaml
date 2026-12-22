@@ -743,7 +743,7 @@ paths:
       operationId: getSessionStatistics
       summary: Métricas conciliables de sesión propia
       description: Métricas conciliables de sesión propia. unique=received-duplicate; pending=unique-analyzed-errors-dropped.
-        ml_skipped es subconjunto de analyzed.
+        ml_skipped_messages cuenta una vez cada mensaje analizado sin ambas inferencias completas, incluidos los perfiles sin pesos y fallos parciales.
       responses:
         '200':
           description: Respuesta correcta
@@ -2580,7 +2580,7 @@ components:
       properties:
         profile:
           type: string
-          description: En fase 4 está disponible el perfil deterministic. Los perfiles ML devuelven 422 hasta su implementación.
+          description: deterministic ejecuta enlaces y repeticiones. stub_ml añade dos tareas simuladas sin candidatos. real_ml requiere pesos locales y devuelve 503 si falla la carga. El perfil pertenece a la sesión web sintética.
           default: deterministic
           enum:
           - deterministic

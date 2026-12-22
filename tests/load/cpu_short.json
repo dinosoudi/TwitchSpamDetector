@@ -1,0 +1,53 @@
+{
+  "profile": "real_ml",
+  "seconds": 10,
+  "rate_per_min": 1000,
+  "python": "3.12.16",
+  "os": "Windows",
+  "torch": "2.11.0+cu128",
+  "transformers": "5.27.1",
+  "device": "cpu",
+  "models": [
+    "textdetox/xlmr-large-toxicity-classifier-v2@38ab1b77bd3ff7779777cfa5cda203d9912b14b9",
+    "Horizon-Labs/multilingual-zeroshot-base@8582927c912ea4256368afe4b4762e402d1ca53d"
+  ],
+  "k6": {
+    "iterations": 167,
+    "accepted": 167,
+    "duplicates": 0,
+    "rejected": 0,
+    "dropped_iterations": 0
+  },
+  "metrics": {
+    "messages_received": 167,
+    "unique_messages": 167,
+    "duplicate_messages": 0,
+    "messages_analyzed": 167,
+    "processing_errors": 0,
+    "ml_skipped_messages": 0,
+    "dropped_messages": 0,
+    "pending_messages": 0,
+    "cases_detected": 83,
+    "cases_pending_review": 72,
+    "sanctions_simulated": 11,
+    "sanctions_real_applied_total": 0
+  },
+  "timed": 167,
+  "p50_ms": 7672.0,
+  "p95_ms": 13297.0,
+  "p99_ms": 13594.0,
+  "pending_at_stop": 98,
+  "peak_queue_sampled": 97,
+  "decision_blocks": [
+    {
+      "first_decision": 1,
+      "count": 167,
+      "p95_ms": 13297.0
+    }
+  ],
+  "drain_seconds": 13.594,
+  "elapsed_seconds": 23.641,
+  "processed_per_second": 7.064,
+  "cpu_percent_one_core": 562.7,
+  "peak_rss_mib": 4416.4
+}

@@ -3,7 +3,9 @@ FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
+ARG ML_EXTRA=""
+RUN if [ -n "$ML_EXTRA" ]; then uv sync --frozen --no-dev --extra "$ML_EXTRA"; else uv sync --frozen --no-dev; fi
+ENV HF_HOME=/var/cache/huggingface
 
 COPY app ./app
 COPY migrations ./migrations

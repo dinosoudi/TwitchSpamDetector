@@ -180,10 +180,8 @@ async def dev_session(
             "Development sessions require a local or configured test network",
             403,
         )
-    if payload.profile != "deterministic":
-        raise AppError(
-            "PROFILE_UNAVAILABLE", "Only the deterministic profile is available", 422
-        )
+    if payload.profile == "real_ml":
+        await app.monitoring.prepare_ml()
     account_id, channel_id = uuid4(), uuid4()
     account = (
         (
@@ -217,7 +215,9 @@ async def dev_session(
         {"a": account_id, "c": channel_id},
     )
     await db.commit()
-    session = await app.sessions.issue(account_id, response, synthetic=True)
+    session = await app.sessions.issue(
+        account_id, response, synthetic=True, profile=payload.profile
+    )
     return {
         "account": account_payload(account, session),
         "channel": dict(channel),

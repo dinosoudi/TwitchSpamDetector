@@ -11,6 +11,7 @@ from redis.asyncio import Redis
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.modules.detection.ml.models import Profile
 
 SESSION_COOKIE = "tsd_session"
 STATE_COOKIE = "tsd_oauth_browser"
@@ -34,6 +35,7 @@ class WebSession:
     expires_at: datetime
     synthetic: bool
     key: str
+    profile: Profile = "deterministic"
 
 
 class SessionStore:
@@ -42,7 +44,12 @@ class SessionStore:
         self.settings = settings
 
     async def issue(
-        self, account: UUID, response: Response, *, synthetic: bool = False
+        self,
+        account: UUID,
+        response: Response,
+        *,
+        synthetic: bool = False,
+        profile: Profile = "deterministic",
     ) -> WebSession:
         cookie = opaque()
         csrf = opaque()
@@ -64,6 +71,7 @@ class SessionStore:
                     "csrf": csrf,
                     "expires": expires,
                     "synthetic": synthetic,
+                    "profile": profile,
                 }
             ),
             IDLE,
@@ -78,7 +86,7 @@ class SessionStore:
             samesite="lax",
         )
         return WebSession(
-            account, csrf, datetime.fromtimestamp(expires, UTC), synthetic, key
+            account, csrf, datetime.fromtimestamp(expires, UTC), synthetic, key, profile
         )
 
     async def read(self, request: Request) -> WebSession:
@@ -99,6 +107,7 @@ class SessionStore:
                     datetime.fromtimestamp(data["expires"], UTC),
                     data["synthetic"],
                     key,
+                    data.get("profile", "deterministic"),
                 )
                 if request.method not in {"GET", "HEAD", "OPTIONS"}:
                     origin = request.headers.get("Origin", "")

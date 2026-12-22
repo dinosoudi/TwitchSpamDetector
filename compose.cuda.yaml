@@ -1,0 +1,8 @@
+services:
+  backend:
+    build:
+      args:
+        ML_EXTRA: ml-cuda
+    environment:
+      ML_DEVICE: cuda
+    gpus: all

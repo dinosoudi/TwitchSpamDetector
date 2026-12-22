@@ -342,6 +342,68 @@ async def test_oauth_browser_binding_csrf_rotation_refresh_and_revocation(servic
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["CONFIRMED", "DISMISSED", "ML_FAILURE"])
+async def test_active_ml_needs_explicit_action(
+    services, monkeypatch, mock_ml, decision
+):
+    upstream = MockTwitch()
+    upstream.install_sockets(monkeypatch)
+    app = services.app(upstream)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=ORIGIN
+        ) as client,
+    ):
+        app.state.sessions.settings.ml_live_toxicity_threshold = 0.49
+        app.state.sessions.settings.ml_live_promotion_threshold = 0.80
+        await login(client)
+        path = await start_live(client)
+        assert (await upgrade(client)).status_code == 303
+        await get_csrf(client)
+        assert (
+            await client.patch(
+                path + "/mode", json={"mode": "ACTIVE", "confirm_active": True}
+            )
+        ).status_code == 200
+        if decision == "ML_FAILURE":
+
+            def failed_prediction(_text):
+                raise RuntimeError("inference failure")
+
+            monkeypatch.setattr(
+                app.state.monitoring.ml.detectors[0], "predict", failed_prediction
+            )
+        upstream.socket.chat(upstream.broadcaster, "mixed")
+
+        async def cases():
+            return (await client.get("/api/v1/moderation-cases")).json()["items"]
+
+        (case,) = await wait_for_value(cases, bool)
+        if decision == "ML_FAILURE":
+            await app.state.monitoring.queue.join()
+            assert case["context_snapshot"]["ml_failures"] == {"2": "error"}
+            assert [v["rule_id"] for v in case["violations"]] == [1]
+            assert not upstream.timeouts and not await list_sanctions(client)
+            return
+        assert case["status"] == "PENDING_REVIEW" and not case["can_request_timeout"]
+        link, ml = case["violations"]
+        assert ml["status"] == "PENDING_REVIEW"
+        response = await client.patch(
+            f"/api/v1/moderation-cases/{case['id']}/violations/{ml['id']}",
+            json={"status": decision, "reason": "revisión manual"},
+        )
+        assert response.json()["can_request_timeout"]
+        assert not upstream.timeouts and not await list_sanctions(client)
+        result = await client.post("/api/v1/sanctions", json={"case_id": case["id"]})
+        assert result.json()["status"] == "APPLIED"
+        assert upstream.timeouts[0]["duration"] == (
+            link["timeout_seconds"]
+            + (ml["timeout_seconds"] if decision == "CONFIRMED" else 0)
+        )
+
+
+@pytest.mark.asyncio
 async def test_real_pipeline_observation_eventsub_reconnect_active_and_revoke(
     services, monkeypatch
 ):

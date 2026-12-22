@@ -87,7 +87,7 @@ Relación N:M entre cuentas y canales. Resolver canal crea relación/configuraci
 | messages_analyzed | BIGINT | ≥0; completaron pipeline elegido |
 | processing_errors | BIGINT | ≥0; fallas terminales |
 | dropped_messages | BIGINT | ≥0; sobrecarga/stop, explícitos |
-| ml_skipped_messages | BIGINT | ≥0; subconjunto de analizados cuando ML no corrió; no confirma ML |
+| ml_skipped_messages | BIGINT | Subconjunto de analizados sin las dos inferencias completas. Incluye perfil determinístico, stub y fallo parcial. Cuenta una vez por mensaje. |
 
 `UNIQUE(id,account_id,channel_id,source)` soporta FK compuesta en cases. Índice parcial único por cuenta RUNNING, y por canal RUNNING+ACTIVE. En dev, conexión SIMULATED se marca CONNECTED sin WebSocket. Métricas Redis se agregan a PG, flush periódico y al cerrar; reinicio inesperado puede dejar últimos contadores sin persistir, se marca sesión FAILED y se indica que métricas son parciales. Para pruebas de carga conciliar antes de cerrar proceso.
 

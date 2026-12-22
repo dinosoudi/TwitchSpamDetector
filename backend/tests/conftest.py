@@ -2,6 +2,7 @@ import os
 from uuid import uuid4
 
 import httpx
+import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from redis.asyncio import Redis
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import Settings
 from app.core.db import get_db_session
 from app.main import make_app
+from app.modules.detection.ml import runtime
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
@@ -70,8 +72,21 @@ async def app_under_test(services):
     return services.app()
 
 
+@pytest.fixture
+def mock_ml(monkeypatch):
+    calls = []
+
+    def score(classifier, model, texts, variant):
+        calls.append((model.rule_id, texts[0]))
+        return [0.5]
+
+    monkeypatch.setattr(runtime, "load_classifier", lambda model, device: model)
+    monkeypatch.setattr(runtime, "score_batch", score)
+    return calls
+
+
 @pytest_asyncio.fixture
-async def simulated(app_under_test):
+async def simulated(app_under_test, request):
     app = app_under_test
     async with (
         app.router.lifespan_context(app),
@@ -80,7 +95,9 @@ async def simulated(app_under_test):
         ) as client,
     ):
         response = await client.post(
-            "/api/v1/dev/session", headers={"X-Dev-Key": "development-fixture"}, json={}
+            "/api/v1/dev/session",
+            headers={"X-Dev-Key": "development-fixture"},
+            json={"profile": getattr(request, "param", "deterministic")},
         )
         assert response.status_code == 201, response.text
         dev = response.json()

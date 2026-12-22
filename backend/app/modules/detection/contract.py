@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Protocol
 
+from app.modules.detection.ml.models import Profile
+
 
 @dataclass(frozen=True)
 class DetectionContext:
@@ -21,6 +23,7 @@ class DetectionContext:
     received_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     received_clock: float = field(default_factory=monotonic)
     is_moderator: bool = False
+    profile: Profile = "deterministic"
 
 
 @dataclass(frozen=True)

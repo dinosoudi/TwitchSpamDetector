@@ -2,8 +2,10 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.modules.detection.ml.models import Device, Variant
 
 
 class Settings(BaseSettings):
@@ -33,6 +35,40 @@ class Settings(BaseSettings):
     retention_hmac_key: SecretStr = SecretStr("")
     dev_key: SecretStr = SecretStr("")
     dev_networks: str = ""
+    ml_device: Device = "auto"
+    ml_timeout_seconds: float = Field(default=2.0, gt=0, le=120)
+    ml_promotion_variant: Variant = "original"
+    ml_toxicity_threshold: float = Field(default=0.50, ge=0, le=1)
+    ml_promotion_threshold: float = Field(default=0.50, ge=0, le=1)
+    ml_live_toxicity_threshold: float | None = Field(default=None, ge=0, le=1)
+    ml_live_promotion_threshold: float | None = Field(default=None, ge=0, le=1)
+
+    @field_validator(
+        "ml_live_toxicity_threshold", "ml_live_promotion_threshold", mode="before"
+    )
+    @classmethod
+    def empty_threshold(cls, value):
+        return None if value == "" else value
+
+    def ml_threshold(self, rule_id: int, *, live: bool) -> float | None:
+        if rule_id == 2:
+            return (
+                self.ml_live_toxicity_threshold if live else self.ml_toxicity_threshold
+            )
+        if rule_id == 3:
+            return (
+                self.ml_live_promotion_threshold
+                if live
+                else self.ml_promotion_threshold
+            )
+        raise ValueError("Unknown ML rule")
+
+    @property
+    def live_ml(self) -> bool:
+        return (
+            self.ml_live_toxicity_threshold is not None
+            and self.ml_live_promotion_threshold is not None
+        )
 
     @property
     def development(self) -> bool:
