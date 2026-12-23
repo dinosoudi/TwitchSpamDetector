@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     dev_key: SecretStr = SecretStr("")
     dev_networks: str = ""
     ml_device: Device = "auto"
+    ml_batch_size: int = Field(default=4, ge=1, le=4)
     ml_timeout_seconds: float = Field(default=2.0, gt=0, le=120)
     ml_promotion_variant: Variant = "original"
     ml_toxicity_threshold: float = Field(default=0.50, ge=0, le=1)

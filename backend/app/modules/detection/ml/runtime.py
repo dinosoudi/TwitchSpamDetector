@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
 from typing import Any
@@ -18,6 +19,7 @@ from app.modules.detection.ml.models import (
 )
 
 logger = logging.getLogger(__name__)
+Evaluation = tuple[list[DetectionResult], dict[str, str]]
 
 
 class MLDetector:
@@ -32,31 +34,34 @@ class MLDetector:
         if self.classifier is None:
             self.classifier = load_classifier(self.model, self.settings.ml_device)
 
-    def predict(self, text: str) -> float:
+    def predict_batch(self, texts: list[str]) -> list[float]:
         self.load()
         return score_batch(
-            self.classifier, self.model, [text], self.settings.ml_promotion_variant
-        )[0]
-
-    async def detect(self, context: DetectionContext) -> DetectionResult:
-        threshold = self.settings.ml_threshold(
-            self.model.rule_id, live=context.source == "TWITCH"
+            self.classifier, self.model, texts, self.settings.ml_promotion_variant
         )
+
+    async def detect_batch(self, texts: list[str], live: bool) -> list[DetectionResult]:
+        threshold = self.settings.ml_threshold(self.model.rule_id, live=live)
         if threshold is None:
             raise ValueError("Live ML requires explicit thresholds")
         if self.running is not None and not self.running.done():
             raise BlockingIOError("Classifier busy")
         future = asyncio.get_running_loop().run_in_executor(
             self.executor,
-            self.predict,
-            context.message_content,
+            self.predict_batch,
+            texts,
         )
         self.running = future
         # A timed-out native inference still occupies its slot until the thread exits.
         future.add_done_callback(_consume_exception)
-        score = await asyncio.wait_for(
+        scores = await asyncio.wait_for(
             asyncio.shield(future), self.settings.ml_timeout_seconds
         )
+        if len(scores) != len(texts):
+            raise ValueError("Incomplete classifier batch")
+        return [self.result(score, threshold) for score in scores]
+
+    def result(self, score: float, threshold: float) -> DetectionResult:
         if not isfinite(score) or not 0 <= score <= 1:
             raise ValueError("Invalid classifier score")
         evidence = {
@@ -91,6 +96,8 @@ def _consume_exception(future: asyncio.Future) -> None:
 
 class MLRuntime:
     def __init__(self, settings: Settings):
+        self.batch_sizes: Counter[int] = Counter()
+        self.batch_size = settings.ml_batch_size
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-ml")
         self.detectors = tuple(
             MLDetector(model, settings, self.executor) for model in MODELS
@@ -111,9 +118,7 @@ class MLRuntime:
         for detector in self.detectors:
             await loop.run_in_executor(self.executor, detector.load)
 
-    async def evaluate(
-        self, context: DetectionContext
-    ) -> tuple[list[DetectionResult], dict[str, str]]:
+    async def evaluate(self, context: DetectionContext) -> Evaluation:
         if context.profile == "stub_ml":
             # Exercise the two worker slots without inventing a detection.
             loop = asyncio.get_running_loop()
@@ -124,12 +129,26 @@ class MLRuntime:
                 )
             )
             return [], {}
+        return (await self.evaluate_batch([context]))[0]
+
+    async def evaluate_batch(
+        self, contexts: list[DetectionContext]
+    ) -> list[Evaluation]:
+        if not 1 <= len(contexts) <= self.batch_size:
+            raise ValueError("Invalid ML batch size")
+        first = contexts[0]
+        if not all(first.can_batch_with(ctx) for ctx in contexts):
+            raise ValueError("Incompatible ML contexts")
+        self.batch_sizes[len(contexts)] += 1
+        texts = [ctx.message_content for ctx in contexts]
         results = await asyncio.gather(
-            *(detector.detect(context) for detector in self.detectors),
+            *(
+                detector.detect_batch(texts, first.source == "TWITCH")
+                for detector in self.detectors
+            ),
             return_exceptions=True,
         )
-        findings = []
-        failures = {}
+        evaluations: list[Evaluation] = [([], {}) for _ in contexts]
         for detector, result in zip(self.detectors, results, strict=True):
             if isinstance(result, asyncio.CancelledError):
                 raise result
@@ -140,16 +159,19 @@ class MLRuntime:
                     reason = "busy"
                 else:
                     reason = "error"
-                failures[str(detector.model.rule_id)] = reason
+                for _, failures in evaluations:
+                    failures[str(detector.model.rule_id)] = reason
                 logger.warning(
                     "ML %s (rule %s, session %s)",
                     reason,
                     detector.model.rule_id,
-                    context.session_id,
+                    first.session_id,
                 )
-            elif result.detected:
-                findings.append(result)
-        return findings, failures
+            else:
+                for (findings, _), finding in zip(evaluations, result, strict=True):
+                    if finding.detected:
+                        findings.append(finding)
+        return evaluations
 
     def close(self) -> None:
         self.executor.shutdown(wait=False, cancel_futures=True)

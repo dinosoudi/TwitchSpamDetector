@@ -1,0 +1,91 @@
+{
+  "profile": "stub_ml",
+  "seconds": 600,
+  "rate_per_min": 1000,
+  "python": "3.12.16",
+  "os": "Windows",
+  "k6": {
+    "iterations": 10000,
+    "accepted": 10000,
+    "duplicates": 0,
+    "rejected": 0,
+    "dropped_iterations": 0
+  },
+  "metrics": {
+    "messages_received": 10000,
+    "unique_messages": 10000,
+    "duplicate_messages": 0,
+    "messages_analyzed": 10000,
+    "processing_errors": 0,
+    "ml_skipped_messages": 10000,
+    "dropped_messages": 0,
+    "pending_messages": 0,
+    "cases_detected": 2143,
+    "cases_pending_review": 0,
+    "sanctions_simulated": 2143,
+    "sanctions_real_applied_total": 0
+  },
+  "timed": 10000,
+  "p50_ms": 15.0,
+  "p95_ms": 31.0,
+  "p99_ms": 610.0,
+  "pending_at_stop": 0,
+  "peak_queue_sampled": 52,
+  "decision_blocks": [
+    {
+      "first_decision": 1,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 1001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 2001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 3001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 4001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 5001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 6001,
+      "count": 1000,
+      "p95_ms": 2062.0
+    },
+    {
+      "first_decision": 7001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 8001,
+      "count": 1000,
+      "p95_ms": 31.0
+    },
+    {
+      "first_decision": 9001,
+      "count": 1000,
+      "p95_ms": 32.0
+    }
+  ],
+  "drain_seconds": 0.016,
+  "elapsed_seconds": 600.063,
+  "processed_per_second": 16.665,
+  "cpu_percent_one_core": 9.4,
+  "peak_rss_mib": 110.8
+}

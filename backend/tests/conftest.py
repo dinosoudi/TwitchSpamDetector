@@ -77,8 +77,8 @@ def mock_ml(monkeypatch):
     calls = []
 
     def score(classifier, model, texts, variant):
-        calls.append((model.rule_id, texts[0]))
-        return [0.5]
+        calls.extend((model.rule_id, item) for item in texts)
+        return [0.5] * len(texts)
 
     monkeypatch.setattr(runtime, "load_classifier", lambda model, device: model)
     monkeypatch.setattr(runtime, "score_batch", score)

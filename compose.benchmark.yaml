@@ -1,0 +1,27 @@
+services:
+  benchmark:
+    build:
+      context: ./backend
+      dockerfile_inline: |
+        FROM grafana/k6:2.0.0 AS k6
+        FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+        WORKDIR /work/backend
+        COPY pyproject.toml uv.lock ./
+        RUN uv sync --frozen
+        COPY --from=k6 /usr/bin/k6 /usr/local/bin/k6
+        COPY app ./app
+        COPY benchmarks ./benchmarks
+    entrypoint: ["/work/backend/.venv/bin/python", "../tests/k6/run.py", "--profile", "deterministic"]
+    environment:
+      BENCHMARK_COMPOSE: "1"
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./docs/schema.sql:/work/docs/schema.sql:ro
+      - ./tests/load/messages.js:/work/tests/load/messages.js:ro
+      - ./tests/k6/run.py:/work/tests/k6/run.py:ro
+      - ./tests/k6/resultados:/work/tests/k6/resultados

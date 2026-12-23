@@ -16,7 +16,7 @@ from app.core.exceptions import AppError
 from app.modules.channels.service import linked_channel, twitch_permissions
 from app.modules.detection.contract import DetectionContext
 from app.modules.detection.ml.models import Profile
-from app.modules.detection.ml.runtime import MLRuntime
+from app.modules.detection.ml.runtime import Evaluation, MLRuntime
 from app.modules.detection.pipeline import DetectionPipeline
 from app.modules.detection.repetition import register_delivery
 from app.modules.twitch.client import TwitchError
@@ -393,52 +393,97 @@ class MonitoringService:
 
     async def work(self) -> None:
         while True:
-            context = await self.queue.get()
-            field = "messages_analyzed"
-            ml_skipped = True
+            first = await self.queue.get()
+            contexts = [first]
+            if first.profile == "real_ml":
+                # Never delay an isolated message. Stop at the first FIFO boundary.
+                while len(contexts) < self.ml.batch_size and not self.queue.empty():
+                    item = self.queue.get_nowait()
+                    contexts.append(item)
+                    if not first.can_batch_with(item):
+                        break
+            remaining = len(contexts)
             try:
-                account = UUID(context.account_id)
-                async with self.db() as db:
-                    row = await fetch_session(db, UUID(context.session_id), account)
-                    if row[
-                        "status"
-                    ] != "RUNNING" or not await self.tokens.sessions.active(account):
-                        field = "dropped_messages"
-                    else:
-                        decision = await self.pipeline.process(db, context)
-                        ml_skipped = decision.ml_skipped
-                        await db.commit()
-                        if decision.case_id:
-                            await self.sanctions.decide(
-                                db,
-                                account,
-                                decision.case_id,
-                                moderator_message=context.is_moderator,
-                            )
-                        if (
-                            self.on_decision is not None
-                            and context.source == "SIMULATED"
-                        ):
-                            self.on_decision(monotonic() - context.received_clock)
-            except asyncio.CancelledError:
-                field = "dropped_messages"
-                raise
-            except Exception as error:  # noqa: BLE001 - keep the queue worker alive.
-                logger.warning(
-                    "Detection failed (session %s, %s)",
-                    context.session_id,
-                    type(error).__name__,
-                )
-                field = "processing_errors"
+                evaluations = await self._precompute(contexts) if remaining > 1 else {}
+                for index, context in enumerate(contexts):
+                    remaining -= 1
+                    await self._process_one(context, evaluations.get(index))
             finally:
-                try:
-                    await self.count(context.session_id, field, ml_skipped=ml_skipped)
-                except RedisError:
-                    logger.warning(
-                        "Detection metrics unavailable (session %s)", context.session_id
-                    )
-                finally:
-                    self.queue.task_done()
+                # The active item is accounted for in _process_one, even on shutdown.
+                for pending in contexts[len(contexts) - remaining :]:
+                    await self._finish(pending, "dropped_messages", True)
+
+    async def _precompute(
+        self, contexts: list[DetectionContext]
+    ) -> dict[int, Evaluation]:
+        first = contexts[0]
+        batch = contexts if first.can_batch_with(contexts[-1]) else contexts[:-1]
+        if len(batch) < 2:
+            return {}
+        # Check exclusions before inference. Recheck all guards per message after
+        # inference, keeping Redis repetition, commits and sanctions strictly FIFO.
+        try:
+            if not await self.tokens.sessions.active(UUID(first.account_id)):
+                return {}
+            async with self.db() as db:
+                for context in batch:
+                    if await self.pipeline.eligible_settings(db, context) is None:
+                        return {}
+            return dict(enumerate(await self.ml.evaluate_batch(batch)))
+        except Exception as error:  # noqa: BLE001 - isolate unexpected batch errors.
+            logger.warning("ML batch unavailable (%s)", type(error).__name__)
+            return {}
+
+    async def _process_one(
+        self, context: DetectionContext, evaluation: Evaluation | None
+    ) -> None:
+        field = "messages_analyzed"
+        ml_skipped = True
+        try:
+            account = UUID(context.account_id)
+            async with self.db() as db:
+                row = await fetch_session(db, UUID(context.session_id), account)
+                if row["status"] != "RUNNING" or not await self.tokens.sessions.active(
+                    account
+                ):
+                    field = "dropped_messages"
+                else:
+                    decision = await self.pipeline.process(db, context, evaluation)
+                    ml_skipped = decision.ml_skipped
+                    await db.commit()
+                    if decision.case_id:
+                        await self.sanctions.decide(
+                            db,
+                            account,
+                            decision.case_id,
+                            moderator_message=context.is_moderator,
+                        )
+                    if self.on_decision is not None and context.source == "SIMULATED":
+                        self.on_decision(monotonic() - context.received_clock)
+        except asyncio.CancelledError:
+            field = "dropped_messages"
+            raise
+        except Exception as error:  # noqa: BLE001 - keep the queue worker alive.
+            logger.warning(
+                "Detection failed (session %s, %s)",
+                context.session_id,
+                type(error).__name__,
+            )
+            field = "processing_errors"
+        finally:
+            await self._finish(context, field, ml_skipped)
+
+    async def _finish(
+        self, context: DetectionContext, field: str, ml_skipped: bool
+    ) -> None:
+        try:
+            await self.count(context.session_id, field, ml_skipped=ml_skipped)
+        except RedisError:
+            logger.warning(
+                "Detection metrics unavailable (session %s)", context.session_id
+            )
+        finally:
+            self.queue.task_done()
 
     async def metrics(self, db: AsyncSession, row) -> dict[str, int]:
         data = await self.redis.hgetall(f"metrics:{row['id']}")

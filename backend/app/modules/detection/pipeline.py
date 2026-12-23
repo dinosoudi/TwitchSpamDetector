@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.detection.contract import DetectionContext, Detector
 from app.modules.detection.links import UnauthorizedLinkDetector
-from app.modules.detection.ml.runtime import MLRuntime
+from app.modules.detection.ml.runtime import Evaluation, MLRuntime
 from app.modules.detection.repetition import MessageRepetitionDetector
 from app.modules.moderation.service import persist_findings
 
@@ -40,7 +40,7 @@ class DetectionPipeline:
         self.retention_key = retention_key
         self.ml = ml
 
-    async def process(self, db: AsyncSession, context: DetectionContext) -> Decision:
+    async def eligible_settings(self, db: AsyncSession, context: DetectionContext):
         result = await db.execute(
             text("""
                 SELECT cs.* FROM monitoring_sessions s
@@ -57,7 +57,7 @@ class DetectionPipeline:
         )
         settings = result.mappings().first()
         if settings is None:
-            return Decision()
+            return None
         known = await db.scalar(
             text("""
             SELECT EXISTS(SELECT 1 FROM moderation_cases WHERE account_id=:account
@@ -71,10 +71,10 @@ class DetectionPipeline:
             },
         )
         if known:
-            return Decision()
+            return None
         if context.source == "TWITCH":
             if not self.retention_key:
-                return Decision()
+                return None
             subject = hmac.new(
                 self.retention_key.encode(),
                 context.twitch_user_id.encode(),
@@ -87,7 +87,18 @@ class DetectionPipeline:
                 {"subject": subject},
             )
             if excluded:
-                return Decision()
+                return None
+        return settings
+
+    async def process(
+        self,
+        db: AsyncSession,
+        context: DetectionContext,
+        evaluation: Evaluation | None = None,
+    ) -> Decision:
+        settings = await self.eligible_settings(db, context)
+        if settings is None:
+            return Decision()
         context = replace(
             context,
             allowed_domains=tuple(settings["allowed_domains"]),
@@ -105,7 +116,11 @@ class DetectionPipeline:
         }
         skipped = True
         if self.ml is not None and context.profile != "deterministic":
-            ml_findings, failures = await self.ml.evaluate(context)
+            ml_findings, failures = (
+                evaluation
+                if evaluation is not None
+                else await self.ml.evaluate(context)
+            )
             findings.extend(ml_findings)
             skipped = context.profile == "stub_ml" or bool(failures)
             if failures:

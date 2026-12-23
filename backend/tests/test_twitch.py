@@ -368,11 +368,11 @@ async def test_active_ml_needs_explicit_action(
         ).status_code == 200
         if decision == "ML_FAILURE":
 
-            def failed_prediction(_text):
+            def failed_prediction(_texts):
                 raise RuntimeError("inference failure")
 
             monkeypatch.setattr(
-                app.state.monitoring.ml.detectors[0], "predict", failed_prediction
+                app.state.monitoring.ml.detectors[0], "predict_batch", failed_prediction
             )
         upstream.socket.chat(upstream.broadcaster, "mixed")
 
@@ -593,10 +593,10 @@ async def test_message_uses_mode_and_epoch_at_receipt(services, monkeypatch):
         received = asyncio.Queue()
         proceed = asyncio.Event()
 
-        async def gated(db, context):
+        async def gated(db, context, evaluation=None):
             await received.put((context.mode, context.mode_epoch))
             await proceed.wait()
-            return await original(db, context)
+            return await original(db, context, evaluation)
 
         monkeypatch.setattr(pipeline, "process", gated)
         active = {"mode": "ACTIVE", "confirm_active": True}

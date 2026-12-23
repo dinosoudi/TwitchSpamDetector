@@ -20,6 +20,7 @@ import httpx
 import psutil
 import uvicorn
 from redis.asyncio import Redis
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
@@ -29,8 +30,15 @@ from app.modules.auth.sessions import SESSION_COOKIE
 from app.modules.detection.ml.models import MODELS
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = "postgresql://twitch:twitch@127.0.0.1:5432/twitch_spam_detector_test"
+IN_COMPOSE = os.environ.get("BENCHMARK_COMPOSE") == "1"
+PG_HOST = "postgres" if IN_COMPOSE else "127.0.0.1"
+REDIS_HOST = "redis" if IN_COMPOSE else "127.0.0.1"
+DB = f"postgresql://twitch:twitch@{PG_HOST}:5432/twitch_spam_detector_test"
 PROFILES = {"deterministic": 12, "stub_ml": 13, "real_ml": 14}
+SANCTION_COUNTS = text("""
+    SELECT count(*), count(DISTINCT c.message_id)
+    FROM sanctions s JOIN moderation_cases c ON c.id = s.case_id
+""")
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
@@ -49,7 +57,7 @@ async def storage(profile):
         connect_args={"server_settings": {"search_path": schema}},
     )
     redis = Redis.from_url(
-        f"redis://127.0.0.1:6379/{PROFILES[profile]}", decode_responses=True
+        f"redis://{REDIS_HOST}:6379/{PROFILES[profile]}", decode_responses=True
     )
     try:
         await admin.execute(f"SET search_path TO {schema}")
@@ -96,7 +104,7 @@ async def measure(client, state, profile, seconds, rate, origin, dev_key):
         import torch
 
         for detector in state.monitoring.ml.detectors:
-            await asyncio.to_thread(detector.predict, "Prueba de calentamiento")
+            await asyncio.to_thread(detector.predict_batch, ["Prueba de calentamiento"])
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
     started = await client.post(
@@ -157,7 +165,15 @@ async def measure(client, state, profile, seconds, rate, origin, dev_key):
     if profile == "real_ml":
         import transformers
 
+        ml = state.monitoring.ml
+        calls = ml.batch_sizes.total()
         device = {
+            "batch_size_limit": ml.batch_size,
+            "batch_histogram": dict(sorted(ml.batch_sizes.items())),
+            "inference_groups": calls,
+            "batched_messages": sum(
+                n * count for n, count in ml.batch_sizes.items() if n > 1
+            ),
             "torch": torch.__version__,
             "transformers": transformers.__version__,
             "device": str(state.monitoring.ml.detectors[0].classifier.device),
@@ -234,6 +250,7 @@ async def main(args):
                 twitch_client_secret="",
                 twitch_token_key="",
                 ml_device=args.device,
+                ml_batch_size=args.batch_size,
                 ml_toxicity_threshold=0.5,
                 ml_promotion_threshold=0.5,
                 ml_promotion_variant="original",
@@ -274,6 +291,13 @@ async def main(args):
                         origin,
                         key,
                     )
+                # Each run owns a fresh schema. Reconcile persisted rows after
+                # the timed interval, before storage() drops the schema.
+                async with database() as db:
+                    rows, messages = (await db.execute(SANCTION_COUNTS)).one()
+                report["backend_runtime"] = "compose" if IN_COMPOSE else "host"
+                report["persisted_sanctions"] = rows
+                report["duplicate_sanctions"] = rows - messages
                 output = json.dumps(report, ensure_ascii=False, indent=2)
                 if args.output:
                     args.output.write_text(output + "\n", encoding="utf-8")
@@ -281,6 +305,8 @@ async def main(args):
                 metrics = report["metrics"]
                 if (
                     metrics["sanctions_real_applied_total"]
+                    or report["duplicate_sanctions"]
+                    or report["persisted_sanctions"] != metrics["sanctions_simulated"]
                     or metrics["pending_messages"]
                     or metrics["processing_errors"]
                     or metrics["dropped_messages"]
@@ -306,5 +332,6 @@ if __name__ == "__main__":
     parser.add_argument("--rate", type=int, default=1000)
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    parser.add_argument("--batch-size", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--output", type=Path)
     asyncio.run(main(parser.parse_args()))

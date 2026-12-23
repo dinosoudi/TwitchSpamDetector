@@ -1,0 +1,110 @@
+{
+  "profile": "real_ml",
+  "seconds": 600,
+  "rate_per_min": 1000,
+  "python": "3.12.16",
+  "os": "Windows",
+  "batch_size_limit": 4,
+  "batch_histogram": {
+    "1": 6868,
+    "2": 292,
+    "3": 95,
+    "4": 548
+  },
+  "inference_groups": 7803,
+  "batched_messages": 3061,
+  "torch": "2.11.0+cu128",
+  "transformers": "5.27.1",
+  "device": "cuda",
+  "models": [
+    "textdetox/xlmr-large-toxicity-classifier-v2@38ab1b77bd3ff7779777cfa5cda203d9912b14b9",
+    "Horizon-Labs/multilingual-zeroshot-base@8582927c912ea4256368afe4b4762e402d1ca53d"
+  ],
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "peak_allocated_mib": 3365.2,
+  "peak_reserved_mib": 3374.0,
+  "k6": {
+    "iterations": 9929,
+    "accepted": 9929,
+    "duplicates": 0,
+    "rejected": 0,
+    "dropped_iterations": 72
+  },
+  "metrics": {
+    "messages_received": 9929,
+    "unique_messages": 9929,
+    "duplicate_messages": 0,
+    "messages_analyzed": 9929,
+    "processing_errors": 0,
+    "ml_skipped_messages": 0,
+    "dropped_messages": 0,
+    "pending_messages": 0,
+    "cases_detected": 4963,
+    "cases_pending_review": 4255,
+    "sanctions_simulated": 708,
+    "sanctions_real_applied_total": 0
+  },
+  "timed": 9929,
+  "p50_ms": 47.0,
+  "p95_ms": 4328.0,
+  "p99_ms": 8265.0,
+  "pending_at_stop": 1,
+  "peak_queue_sampled": 148,
+  "decision_blocks": [
+    {
+      "first_decision": 1,
+      "count": 1000,
+      "p95_ms": 1312.0
+    },
+    {
+      "first_decision": 1001,
+      "count": 1000,
+      "p95_ms": 296.0
+    },
+    {
+      "first_decision": 2001,
+      "count": 1000,
+      "p95_ms": 359.0
+    },
+    {
+      "first_decision": 3001,
+      "count": 1000,
+      "p95_ms": 8937.0
+    },
+    {
+      "first_decision": 4001,
+      "count": 1000,
+      "p95_ms": 4234.0
+    },
+    {
+      "first_decision": 5001,
+      "count": 1000,
+      "p95_ms": 375.0
+    },
+    {
+      "first_decision": 6001,
+      "count": 1000,
+      "p95_ms": 172.0
+    },
+    {
+      "first_decision": 7001,
+      "count": 1000,
+      "p95_ms": 7594.0
+    },
+    {
+      "first_decision": 8001,
+      "count": 1000,
+      "p95_ms": 157.0
+    },
+    {
+      "first_decision": 9001,
+      "count": 929,
+      "p95_ms": 141.0
+    }
+  ],
+  "drain_seconds": 0.046,
+  "elapsed_seconds": 600.312,
+  "processed_per_second": 16.54,
+  "cpu_percent_one_core": 66.7,
+  "peak_rss_mib": 1860.9
+}

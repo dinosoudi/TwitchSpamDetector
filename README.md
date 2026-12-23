@@ -1,12 +1,18 @@
 # Twitch Spam Detector
 
-Backend FastAPI para detectar enlaces no permitidos y repeticiones en chats de Twitch. Dos modelos locales opcionales proponen casos de toxicidad y promoción para revisión humana. PostgreSQL conserva un caso por mensaje. Observation Mode es el modo inicial y registra timeouts simulados. Active Mode requiere consentimiento adicional, rol vigente en el canal y confirmación explícita.
+Aplicación de moderación de chat para Twitch con un panel en React y TypeScript y una API en FastAPI. Recibe mensajes mediante EventSub, detecta enlaces y repeticiones, y permite revisar casos de toxicidad y autopromoción propuestos por dos modelos locales. Redis mantiene los contadores y la ventana de repetición. PostgreSQL conserva los casos y las decisiones de revisión. El monitoreo comienza en observación con sanciones simuladas. El modo activo requiere consentimiento adicional, rol vigente en el canal y confirmación explícita.
 
 - [Especificación y arquitectura](docs/spec.md)
 - [Requerimientos y reglas de negocio](docs/requirements.md)
 - [Modelo de datos y DDL de referencia](docs/database.md)
 - [Contrato REST](docs/openapi.yaml)
 - [Fase 5 · Instalar y probar ML local, métricas y pendientes](docs/fase-5-resultados.md)
+- [Fase 6 · Carga sintética con k6 e informes por ejecución](tests/k6/README.md)
+- [Fase 6 · Rendimiento medido, comparación con CUDA y límites de la prueba](docs/fase-6-resultados.md)
+
+## Resultados de la V1
+
+En Docker Compose, las reglas de enlaces y repetición analizaron 10,000 mensajes sintéticos en diez minutos con un p95 de 23.04 ms y cero sanciones duplicadas. En CUDA, el microbatching redujo el p95 de 14.17 s a 422 ms en una comparación de ráfagas de 40 s a 2,400 mensajes/min. La prueba sostenida con ML a 1,000 mensajes/min registró 4.328 s de p95. La meta experimental de 2 s continúa en la V2. [Resultados y alcance de las pruebas](docs/fase-6-resultados.md)
 
 ## Levantar la aplicación con Docker Compose
 
@@ -22,6 +28,10 @@ Invoke-RestMethod http://localhost:8000/health/ready
 Abre [el panel](http://localhost:8000) o [Swagger](http://localhost:8000/docs). Compose inicia PostgreSQL y Redis, aplica las migraciones Alembic y espera a que FastAPI esté listo antes de iniciar Nginx. El contenedor frontend publica el puerto 8000 y reenvía las solicitudes de la API al backend por la red interna. Usa `localhost` para coincidir con el origen configurado y el retorno de Twitch.
 
 Para los arranques habituales basta con `docker compose up -d`. Después de cambiar código usa `docker compose up -d --build --wait`. Para detener el proyecto conservando los volúmenes usa `docker compose down`. Consulta [la guía del frontend](frontend/README.md) para trabajar con Vite.
+
+### Inferencia por lotes
+
+Con los modelos locales activos, el motor procesa juntos hasta cuatro mensajes compatibles que ya estén en cola. Un mensaje aislado pasa a inferencia de inmediato. En `.env`, `ML_BATCH_SIZE` admite valores de 1 a 4. El valor 1 permite reproducir la inferencia individual y 4 es el predeterminado. Esta opción controla la agrupación y la activación de los modelos se configura por separado. Consulta la [instalación de los modelos](docs/fase-5-resultados.md) y los [comandos de comparación con k6](tests/k6/README.md).
 
 ## Pruebas automatizadas
 

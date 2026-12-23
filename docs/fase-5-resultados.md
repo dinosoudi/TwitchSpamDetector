@@ -162,6 +162,6 @@ El p95 por bloques sucesivos de 1,000 decisiones osciló entre 110 y 188 ms. Los
 - [x] RNF-002 experimental en Windows con la GPU aislada. Incluye el resultado desfavorable con carga compartida.
 - [x] 35 pruebas con pesos locales. 34 aprobadas y una opcional omitida en entorno aislado sin ML. Ruff, formato, mypy, `uv lock --check` y configuración combinada de Compose verificados.
 - [ ] RNF-015. Ampliar el corpus con anotación independiente y nuevos ejemplos reservados. Revisar falsos positivos en citas, elogios, ventas y suscripciones. No activar ML para Twitch con estos resultados.
-- [ ] RNF-001. Repetir el determinístico aislado con backend en Compose. Se validó la configuración CUDA de Compose, sin construir ni ejecutar la imagen ML en esta sesión.
+- [x] RNF-001. Validación posterior en la [fase 6 con backend determinístico en Compose](fase-6-resultados.md#validación-determinística-en-docker-compose). Se analizaron 10,000 mensajes con p95 de 23.04 ms y cero sanciones duplicadas.
 - [ ] RF-032 opcional. Los clasificadores actuales solo ven el texto. Comparar un modelo contextual cuando haya soporte para distinguir invitaciones solicitadas y citas. Fine-tuning queda para una posible V2.
 - [ ] Investigar los picos con carga compartida y el aviso de socket en Windows. Evaluar lotes pequeños sin alterar orden, deduplicación ni decisiones si hace falta compartir la GPU.

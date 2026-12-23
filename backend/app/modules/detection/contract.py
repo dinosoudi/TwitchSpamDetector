@@ -25,6 +25,17 @@ class DetectionContext:
     is_moderator: bool = False
     profile: Profile = "deterministic"
 
+    def can_batch_with(self, other: "DetectionContext") -> bool:
+        return (
+            self.profile == other.profile == "real_ml"
+            and self.session_id == other.session_id
+            and self.account_id == other.account_id
+            and self.channel_id == other.channel_id
+            and self.source == other.source
+            and self.mode_epoch == other.mode_epoch
+            and self.mode == other.mode
+        )
+
 
 @dataclass(frozen=True)
 class DetectionResult:

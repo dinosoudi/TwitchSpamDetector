@@ -1,0 +1,65 @@
+{
+  "profile": "real_ml",
+  "seconds": 40,
+  "rate_per_min": 2400,
+  "python": "3.12.16",
+  "os": "Windows",
+  "batch_size_limit": 4,
+  "batch_histogram": {
+    "1": 194,
+    "2": 449,
+    "3": 51,
+    "4": 89
+  },
+  "inference_groups": 783,
+  "batched_messages": 1407,
+  "torch": "2.11.0+cu128",
+  "transformers": "5.27.1",
+  "device": "cuda",
+  "models": [
+    "textdetox/xlmr-large-toxicity-classifier-v2@38ab1b77bd3ff7779777cfa5cda203d9912b14b9",
+    "Horizon-Labs/multilingual-zeroshot-base@8582927c912ea4256368afe4b4762e402d1ca53d"
+  ],
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "peak_allocated_mib": 3365.2,
+  "peak_reserved_mib": 3374.0,
+  "k6": {
+    "iterations": 1601,
+    "accepted": 1601,
+    "duplicates": 0,
+    "rejected": 0,
+    "dropped_iterations": 0
+  },
+  "metrics": {
+    "messages_received": 1601,
+    "unique_messages": 1601,
+    "duplicate_messages": 0,
+    "messages_analyzed": 1601,
+    "processing_errors": 0,
+    "ml_skipped_messages": 0,
+    "dropped_messages": 0,
+    "pending_messages": 0,
+    "cases_detected": 801,
+    "cases_pending_review": 687,
+    "sanctions_simulated": 114,
+    "sanctions_real_applied_total": 0
+  },
+  "timed": 1601,
+  "p50_ms": 78.0,
+  "p95_ms": 422.0,
+  "p99_ms": 563.0,
+  "pending_at_stop": 20,
+  "peak_queue_sampled": 17,
+  "decision_blocks": [
+    {
+      "first_decision": 1,
+      "count": 1601,
+      "p95_ms": 422.0
+    }
+  ],
+  "drain_seconds": 0.391,
+  "elapsed_seconds": 40.438,
+  "processed_per_second": 39.591,
+  "cpu_percent_one_core": 93.0,
+  "peak_rss_mib": 1852.0
+}

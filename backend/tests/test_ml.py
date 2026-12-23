@@ -1,6 +1,7 @@
 import asyncio
 import os
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -249,7 +250,7 @@ async def test_failure_keeps_other_detectors(mock_ml, simulated, monkeypatch, ca
     def partial(classifier, model, texts, variant):
         if model == PROMOTION:
             raise RuntimeError(texts[0])
-        return [0.8]
+        return [0.8] * len(texts)
 
     monkeypatch.setattr(runtime, "score_batch", partial)
     client, data, state = simulated
@@ -285,6 +286,7 @@ async def test_stub_no_candidates(simulated):
 async def test_local_weights():
     settings = Settings(
         _env_file=None,
+        ml_batch_size=4,
         ml_timeout_seconds=30,
         ml_toxicity_threshold=0,
         ml_promotion_threshold=0,
@@ -295,5 +297,144 @@ async def test_local_weights():
         results, failures = await ml.evaluate(context())
         assert not failures and [r.rule_id for r in results] == [2, 3]
         assert all(0 <= r.confidence_score <= 1 for r in results)
+        samples = [
+            replace(context(), message_content=text)
+            for text in ("Hola", "Ven a mi canal", "Qué buena jugada", "¡Fuera!")
+        ]
+        individual = [await ml.evaluate(item) for item in samples]
+        grouped = await ml.evaluate_batch(samples)
+        for (single, err1), (group, err2) in zip(individual, grouped, strict=True):
+            assert not err1 and not err2
+            assert [r.rule_id for r in single] == [r.rule_id for r in group]
+            assert [r.confidence_score for r in group] == pytest.approx(
+                [r.confidence_score for r in single], abs=1e-4
+            )
     finally:
         ml.close()
+
+
+@pytest.mark.asyncio
+async def test_microbatch_alignment_and_incomplete_detector(mock_ml, monkeypatch):
+    def score(classifier, model, texts, variant):
+        assert texts == ["first", "second", "third"]
+        if model == TOXICITY:
+            return [0.9]  # A truncated answer must never shift a score to another user.
+        return [0.2, 0.5, 0.8]
+
+    monkeypatch.setattr(runtime, "score_batch", score)
+    ml = runtime.MLRuntime(Settings(_env_file=None, ml_batch_size=3))
+    try:
+        samples = [
+            replace(context(), message_id=name, message_content=name)
+            for name in ("first", "second", "third")
+        ]
+        results = await ml.evaluate_batch(samples)
+        assert [e for _, e in results] == [{"2": "error"}] * 3
+        assert [
+            [(r.rule_id, r.confidence_score) for r in items] for items, _ in results
+        ] == [[], [(3, 0.5)], [(3, 0.8)]]
+        assert ml.batch_sizes == {3: 1}
+        for field, value in (
+            ("source", "TWITCH"),
+            ("session_id", "s2"),
+            ("channel_id", "c2"),
+            ("account_id", "a2"),
+            ("profile", "stub_ml"),
+            ("mode_epoch", 2),
+            ("mode", "ACTIVE"),
+        ):
+            with pytest.raises(ValueError, match="Incompatible"):
+                await ml.evaluate_batch(
+                    [context(), replace(context(), **{field: value})]
+                )
+        with pytest.raises(ValueError, match="size"):
+            await ml.evaluate_batch([context()] * 4)
+    finally:
+        ml.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("simulated", ["real_ml"], indirect=True)
+@pytest.mark.parametrize("limit, histogram", [(1, {1: 7}), (4, {1: 1, 4: 1, 2: 1})])
+async def test_fifo_backlog_and_duplicate(
+    mock_ml, simulated, monkeypatch, limit, histogram
+):
+    client, data, state = simulated
+    service = state.monitoring
+    service.ml.batch_size = limit
+    path = "/api/v1/monitoring-sessions/" + data["session_id"]
+    entered, release = asyncio.Event(), asyncio.Event()
+    evaluate = service.ml.evaluate_batch
+
+    async def gated(contexts):
+        entered.set()
+        await release.wait()
+        return await evaluate(contexts)
+
+    monkeypatch.setattr(service.ml, "evaluate_batch", gated)
+    try:
+        await send(client, path, "0", "first")
+        await asyncio.wait_for(entered.wait(), 3)
+        for i in range(1, 7):
+            assert await send(client, path, str(i), "repeat") == "QUEUED"
+        assert await send(client, path, "6", "repeat") == "DUPLICATE"
+    finally:
+        release.set()
+    await asyncio.wait_for(service.queue.join(), 5)
+    assert service.ml.batch_sizes == histogram
+    assert len(mock_ml) == 14
+    cases = (await client.get("/api/v1/moderation-cases")).json()["items"]
+    assert len(cases) == 7
+    for case in cases:
+        rules = [v["rule_id"] for v in case["violations"]]
+        assert rules == ([2, 3, 4] if int(case["message_id"]) >= 4 else [2, 3])
+        assert case["status"] == "PENDING_REVIEW"
+    stats = (await client.get(path + "/statistics")).json()
+    assert stats["messages_analyzed"] == 7
+    assert (
+        stats["processing_errors"]
+        == stats["pending_messages"]
+        == stats["ml_skipped_messages"]
+        == 0
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("simulated", ["real_ml"], indirect=True)
+async def test_stop_during_microbatch_discards_late_results(
+    mock_ml, simulated, monkeypatch
+):
+    client, data, state = simulated
+    service = state.monitoring
+    service.ml.batch_size = 4
+    path = "/api/v1/monitoring-sessions/" + data["session_id"]
+    started, queued, grouped, resume = (asyncio.Event() for _ in range(4))
+    evaluate = service.ml.evaluate_batch
+
+    async def gated(contexts):
+        if len(contexts) == 1:
+            started.set()
+            await queued.wait()
+        else:
+            grouped.set()
+            await resume.wait()
+        return await evaluate(contexts)
+
+    monkeypatch.setattr(service.ml, "evaluate_batch", gated)
+    try:
+        await send(client, path, "0", "first")
+        await asyncio.wait_for(started.wait(), 3)
+        for i in range(1, 5):
+            await send(client, path, str(i), "repeat")
+        queued.set()
+        await asyncio.wait_for(grouped.wait(), 3)
+        assert (await client.post(path + "/stop")).is_success
+    finally:
+        queued.set()
+        resume.set()
+    await asyncio.wait_for(service.queue.join(), 5)
+    stats = (await client.get(path + "/statistics")).json()
+    assert stats["messages_analyzed"] == stats["cases_detected"] == 1
+    assert stats["dropped_messages"] == 4
+    assert stats["pending_messages"] == stats["processing_errors"] == 0
+    assert stats["sanctions_real_applied_total"] == stats["sanctions_simulated"] == 0
